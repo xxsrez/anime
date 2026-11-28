@@ -21,6 +21,7 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from functools import lru_cache
 from logging.handlers import RotatingFileHandler
@@ -7637,6 +7638,45 @@ def google_auth_state_secret():
     return hashlib.sha256(b"anime-google-auth-state\0" + secret_bytes).digest()
 
 
+CATALOG_SCAN_GRANT_SECONDS = 300
+
+
+def catalog_scan_grant_signature(email, grant):
+    if not email or not os.environ.get(GOOGLE_AUTH_STATE_SECRET_ENV):
+        raise AuthConfigError("catalog scan grants require a configured administrator and signing secret")
+    message = f"anime-catalog-scan-create\0{email}\0{grant}".encode("utf-8")
+    return hmac.new(google_auth_state_secret(), message, hashlib.sha256).hexdigest()
+
+
+def issue_catalog_scan_grant():
+    grant = f"{int(time.time())}.{secrets.token_hex(16)}"
+    return f"{grant}.{catalog_scan_grant_signature(configured_admin_email(), grant)}"
+
+
+def catalog_scan_grant_user(token, db_path):
+    if not re.fullmatch(r"[0-9]{1,12}\.[0-9a-f]{32}\.[0-9a-f]{64}", token):
+        return None
+    issued_at, _, signature = token.split(".")
+    if not 0 <= int(time.time()) - int(issued_at) <= CATALOG_SCAN_GRANT_SECONDS:
+        return None
+    email = configured_admin_email()
+    if not session_user_is_allowed({"email": email}):
+        return None
+    try:
+        expected = catalog_scan_grant_signature(email, token.rsplit(".", 1)[0])
+    except AuthConfigError:
+        return None
+    if not hmac.compare_digest(signature, expected):
+        return None
+    with closing(sqlite3.connect(db_path)) as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute(
+            "select id, email, name from users where lower(email) = ? and email_verified = 1 limit 2",
+            (email,),
+        ).fetchall()
+    return dict(rows[0]) if len(rows) == 1 else None
+
+
 def base64url_encode(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -8857,18 +8897,27 @@ class AnimeHandler(BaseHTTPRequestHandler):
             self.send_json(result)
             return
 
-        if path == "/api/animego-scans":
-            user = self.require_user()
+        if path in {"/api/animego-scans", "/api/catalog-scans"}:
+            standalone = path == "/api/catalog-scans"
+            if standalone:
+                user = catalog_scan_grant_user(self.bearer_request_token(), self.server.db_path)
+                if not user:
+                    self.send_json({"error": "catalog scan authorization required"}, 401)
+                    return
+            else:
+                user = self.require_user()
             if not user:
                 return
             try:
-                payload = self.read_json_body()
+                payload = self.read_limited_json_body(4096) if standalone else self.read_json_body()
                 if not isinstance(payload, dict):
                     raise ValueError("payload must be an object")
-                mode = payload.get("mode")
-                if mode not in animego_scans.SCAN_MODES:
+                if standalone and payload.keys() - {"mode"}:
+                    raise ValueError("only 'mode' is accepted")
+                mode = payload.get("mode", "partial") if standalone else payload.get("mode")
+                if not isinstance(mode, str) or mode not in animego_scans.SCAN_MODES:
                     raise ValueError("mode must be 'partial', 'extended' or 'full'")
-                if not animego_scans.supports_catalog_sources(payload.get("scanner_version")):
+                if not standalone and not animego_scans.supports_catalog_sources(payload.get("scanner_version")):
                     self.send_json({"error": "Обновите расширение сканера до версии 0.5.17 или новее."}, 426)
                     return
                 now = animego_scans.now_utc()
@@ -8882,6 +8931,7 @@ class AnimeHandler(BaseHTTPRequestHandler):
                     variant_map=animego_scan_variant_map(self.server.db_path, user["id"]),
                     origin=self.request_origin(),
                     now=now,
+                    trigger="operator-catalog-scan" if standalone else "user-animego-scan",
                 )
             except ClientErrorPayloadTooLarge:
                 self.send_json({"error": "payload too large"}, 413)

@@ -4,12 +4,14 @@ import datetime as dt
 from contextlib import closing
 import io
 import json
+import os
 from pathlib import Path
 import random
 import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 import zipfile
 
 import animego_scans
@@ -17,6 +19,7 @@ import scan_observations
 import scrape_animego
 import server
 import title_activity
+from scripts import catalog_scan
 
 
 class AnimeGoScansTest(unittest.TestCase):
@@ -2102,6 +2105,93 @@ class AnimeGoScansTest(unittest.TestCase):
             self.assertIn("Обновите", json.loads(raw)["error"])
         with closing(server.connect(self.db_path)) as con:
             self.assertEqual(con.execute("select count(*) from animego_scan_jobs").fetchone()[0], 0)
+
+    def test_operator_scan_grant_is_scoped_and_expires(self):
+        path = "/api/catalog-scans"
+        cookie = {"Cookie": f"{server.SESSION_COOKIE_NAME}={self.session_token()}"}
+        with patch.dict(os.environ, {
+            "ANIME_ADMIN_EMAIL": self.user["email"],
+            server.GOOGLE_AUTH_STATE_SECRET_ENV: "x" * 32,
+        }):
+            self.assertEqual(self.request("POST", path, headers=cookie)[0], 401)
+            with patch.object(server.time, "time", return_value=1000):
+                expired = server.issue_catalog_scan_grant()
+            self.assertEqual(self.request("POST", path, headers={"Authorization": f"Bearer {expired}"})[0], 401)
+            grant = server.issue_catalog_scan_grant()
+            headers = {"Authorization": f"Bearer {grant}"}
+            self.assertEqual(self.request("GET", "/api/me", headers=headers)[0], 401)
+            self.assertEqual(self.request("POST", path, headers=headers, body=b'{"user_id":2}')[0], 400)
+            self.assertEqual(self.request("POST", path, headers=headers, body=b'{"mode":[]}')[0], 400)
+            self.assertEqual(self.request("POST", path, headers=headers)[0], 201)
+        with closing(server.connect(self.db_path)) as con:
+            row = con.execute("select user_id, mode from animego_scan_jobs").fetchone()
+            self.assertEqual(tuple(row), (self.user["id"], "partial"))
+
+    def test_operator_client_runs_all_modes_through_http_and_persists_results(self):
+        self.add_title(70, playable=True)
+        self.set_library_state(70, favorite=True)
+        player = (
+            '<select name="series"><option value="7002" selected></option></select>'
+            '<i class="player-video-bar__item" data-episode="7002" data-episode-number="2"></i>'
+            '<i class="player-video-bar__item" data-episode="7003" data-episode-number="3"></i>'
+            '<i data-player="https://kodikplayer.com/serial/70/new-player/720p" '
+            'data-provider="kodik" data-ptranslation="1" data-translation-title="Dream Cast"></i>'
+        )
+        yummy_card = {"anime_id": 1, "anime_url": "fixture", "title": "Yummy discovery"}
+        yummy_data = {
+            **yummy_card, "episodes": {"count": 1},
+            "videos": [{"number": 1, "video_id": 99, "iframe_url": "//vkvideo.ru/video_ext.php?oid=-123&id=456",
+                        "data": {"player": "Плеер VK", "dubbing": "Субтитры"}}],
+        }
+
+        def source(url, _host, **_kwargs):
+            if url.endswith("/player/videos/7003"):
+                return json.dumps({"data": {
+                    "content": "",
+                    "content_online": "<p>Эпизод выйдет 1 января 2099 12:15 (Москва)</p>",
+                }})
+            if "/player/" in url:
+                return json.dumps({"data": {"content": player}})
+            if url.endswith(("/anime", "/anime/2")):
+                return self.listing_html(70)
+            return "<h1>Fixture title</h1>"
+
+        def api(url, token, *, payload, **_kwargs):
+            status, _, raw = self.request(
+                "POST", urlsplit(url).path, headers={"Authorization": f"Bearer {token}"},
+                body=json.dumps(payload).encode(),
+            )
+            self.assertIn(status, {200, 201}, raw)
+            return status, json.loads(raw)
+
+        with patch.dict(os.environ, {
+            "ANIME_ADMIN_EMAIL": self.user["email"],
+            server.GOOGLE_AUTH_STATE_SECRET_ENV: "x" * 32,
+        }), patch.object(catalog_scan, "read_source", side_effect=source) as collector, patch.object(
+            catalog_scan, "bearer_request", side_effect=api,
+        ), patch.object(animego_scans.yummy, "fetch_json", return_value={"response": [yummy_card]}), patch.object(
+            animego_scans.yummy, "fetch_modern_anime", return_value=(yummy_data, "https://api.yani.tv/anime/fixture"),
+        ):
+            for mode in ("partial", "extended", "full"):
+                with self.subTest(mode=mode):
+                    collector.reset_mock()
+                    job = catalog_scan.run_scan("https://example.test", server.issue_catalog_scan_grant(), mode)
+                    self.assertEqual(job["status"], "completed")
+                    self.assertEqual(job["checked_items"], 2 if mode == "full" else 1)
+                    self.assertEqual(job["error_count"], 0)
+                    self.assertEqual(
+                        any(call.args[0].endswith("/anime/2") for call in collector.call_args_list),
+                        mode != "partial",
+                    )
+            with patch.object(catalog_scan, "collect_task", side_effect=catalog_scan.SourceBlocked("AnimeGO HTTP 403")):
+                with self.assertRaises(catalog_scan.SourceBlocked):
+                    catalog_scan.run_scan("https://example.test", server.issue_catalog_scan_grant(), "partial")
+        with closing(server.connect(self.db_path)) as con:
+            saved = con.execute("select id from episodes where anime_id=70 order by id").fetchall()
+            self.assertEqual([row[0] for row in saved], [7001, 7002])
+            self.assertIsNotNone(con.execute("select id from anime where source_id='yummyani:1'").fetchone())
+            self.assertEqual(con.execute("select status from animego_scan_jobs order by id desc limit 1").fetchone()[0],
+                             "stopped")
 
     def test_http_extended_scan_does_not_require_source_sitemaps(self):
         self.add_title(12)

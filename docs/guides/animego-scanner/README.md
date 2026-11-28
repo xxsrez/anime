@@ -50,6 +50,41 @@ This does not discover or import unrelated alternative titles.
 Full Scan creates substantially more AnimeGo requests. Prefer Partial Scan for
 routine use and Full Scan for an intentional broad catch-up.
 
+### Operator API and command line
+
+From the repository on a host with direct access to AnimeGO and Kinogoo, an
+operator with SSH access to the Railway `web` service can run:
+
+```bash
+.venv/bin/python scripts/catalog_scan.py
+.venv/bin/python scripts/catalog_scan.py --mode extended
+.venv/bin/python scripts/catalog_scan.py --mode full
+```
+
+The client obtains a five-minute grant through Railway SSH and sends it in the
+Authorization bearer header to `POST /api/catalog-scans`. Pass
+`{"mode":"partial"}` (or `extended` or `full`), or send `{}` to use the
+default `partial`. The grant authorizes only scan creation. The server selects
+the verified account configured by `ANIME_ADMIN_EMAIL` for both personal
+selection and attribution. The content run records `operator-catalog-scan`.
+
+HTTP 201 returns the job, its token, assigned tasks and discovery flags.
+An active scan returns HTTP 409, even when it was started in the extension.
+The job token authorizes `GET /api/animego-scans/{id}`, and POST actions at
+`/results`, `/source`, `/discover`, `/discover-yummy` and `/complete` under
+that job path. The client reads AnimeGO and Kinogoo directly and uses the server
+for the other sources. It prints progress to stderr and the final job as JSON
+to stdout, with a nonzero exit status if checks failed or the run stopped.
+Interrupted runs request a stop and keep results already saved. If the client
+loses connectivity before it can stop, the job expires after 24 hours without
+committed progress. Site challenges and rate limits are reported without
+continuing requests to that source.
+
+An operator with SSH access to another deployment can issue a grant in that
+service's runtime with `python -c 'import server; print(server.issue_catalog_scan_grant())'`.
+Capture the output privately in `ANIME_CATALOG_SCAN_GRANT` and pass the matching
+HTTPS `--origin` to the client. Keep the grant and returned job token out of logs.
+
 ### New cards and editorial review
 
 Extended and Full read `/anime`, `/anime/2`, and

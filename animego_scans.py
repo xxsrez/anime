@@ -30,6 +30,7 @@ from scripts.http_safety import open_validated_url
 
 
 SCAN_MODES = {"partial", "extended", "full"}
+MAX_DISCOVERY_PAGES = 500
 ACTIVE_JOB_STATUS = "running"
 JOB_TTL_SECONDS = 24 * 60 * 60
 PARTIAL_EXTRA_LIMIT = 8
@@ -677,6 +678,7 @@ def create_scan_job(
     rng=None,
     now=None,
     source_snapshots=None,
+    trigger="user-animego-scan",
 ):
     if mode not in SCAN_MODES:
         raise ValueError("mode must be 'partial', 'extended' or 'full'")
@@ -717,7 +719,7 @@ def create_scan_job(
         run_id = content_updates.create_run(
             con,
             f"user-{mode}",
-            "user-animego-scan",
+            trigger,
             sorted({"animego"} | ({"yummyanime"} if mode == "full" else set()) | {task["source"] for task in tasks if task["source"]}),
             started_at=created_at,
         )
@@ -796,7 +798,7 @@ def discover_scan_titles(db_path, job_id, token, payload):
     if not isinstance(payload, dict) or type(payload.get("page")) is not int:
         raise ValueError("discovery requires a page number")
     page = payload["page"]
-    if not 1 <= page <= 500:
+    if not 1 <= page <= MAX_DISCOVERY_PAGES:
         raise ValueError("discovery page limit reached")
     html = validated_text(payload.get("html"), "html", maximum=MAX_RESULT_BODY_BYTES)
     not_found = payload.get("not_found") is True

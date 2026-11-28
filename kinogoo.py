@@ -47,23 +47,29 @@ def player_url(html, url):
     raise ValueError("No supported Kinogoo player found")
 
 
-def parse_episodes(html, embed, season):
+def parse_episode_snapshot(html, embed, season):
     match = re.search(r"\bseasons\s*:\s*(\[)", html)
     if not match:
         raise ValueError("Player playlist missing")
     seasons, _ = json.JSONDecoder().raw_decode(html[match.start(1):])
     result = []
     seen = set()
+    complete = True
     for entry in seasons:
-        if entry.get("season") != season or entry.get("blocked"):
+        if entry.get("season") != season:
+            continue
+        if entry.get("blocked"):
+            complete = False
             continue
         for ep in entry.get("episodes", []):
             if ep.get("blocked") or not (ep.get("hls") or ep.get("dash")):
+                complete = False
                 continue
             raw_id = ep.get("id")
             number = str(ep.get("episode", ""))
             # Unnumbered extras are not part of the season's main episode list.
             if number == "0":
+                complete = False
                 continue
             if type(raw_id) is not int or not 0 < raw_id < 500_000_000 or not re.fullmatch(r"[1-9]\d*", number):
                 raise ValueError("Invalid playlist episode")
@@ -82,7 +88,11 @@ def parse_episodes(html, embed, season):
                                           "embed_url_redacted": catalog.redact_embed_url(url)}]})
     if not result:
         raise ValueError("No playable episodes for the requested season")
-    return result
+    return result, complete
+
+
+def parse_episodes(html, embed, season):
+    return parse_episode_snapshot(html, embed, season)[0]
 
 
 def import_title(db, url, season):
