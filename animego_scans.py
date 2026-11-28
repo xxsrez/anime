@@ -1755,7 +1755,11 @@ def _resolve_assigned_source(db_path, job_id, token, anime_id, allowed_hosts, *,
                 payload["episodes"].append({"episode": episode, "providers": matches})
         if (source["source"] == "yummyanime" and host == "yummyanime.tv" and payload["episodes"]
                 and len(payload["episodes"]) != len(episodes)):
-            payload["metadata_error"] = add_scan_error("Не все серии источника доступны в поддерживаемых плеерах.", payload.get("metadata_error"))
+            payload["metadata_error"] = add_scan_error(
+                f"Не все серии источника доступны в поддерживаемых плеерах. "
+                f"В плейлистах найдено {len(payload['episodes'])} из {len(episodes)} серий, указанных на карточке.",
+                payload.get("metadata_error"),
+            )
         source_complete = bool(episodes) and len(payload["episodes"]) == len(episodes) and not payload.get("metadata_error")
         if source["source"] == "yummyanime" and host == "ru.yummyani.me":
             source_complete = source_complete and len(providers) == len(videos) and not detail.get("unsupported_episode_numbers")

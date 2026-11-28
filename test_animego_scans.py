@@ -1347,6 +1347,7 @@ class AnimeGoScansTest(unittest.TestCase):
         self.assertEqual(result["result"]["status"], "failed")
         self.assertEqual(result["result"]["new_episode_count"], 2)
         self.assertIn("Не все серии", result["result"]["error"])
+        self.assertIn("2 из 3 серий", result["result"]["error"])
         self.assertIn("не поддерживаются", result["result"]["error"])
         with closing(server.connect(self.db_path)) as con:
             self.assertEqual(con.execute("select count(*) from episodes where anime_id=?", (anime_id,)).fetchone()[0], 2)
@@ -2192,6 +2193,38 @@ class AnimeGoScansTest(unittest.TestCase):
             self.assertIsNotNone(con.execute("select id from anime where source_id='yummyani:1'").fetchone())
             self.assertEqual(con.execute("select status from animego_scan_jobs order by id desc limit 1").fetchone()[0],
                              "stopped")
+
+    def test_operator_client_reports_missing_video_but_skips_future_notice(self):
+        task = {"anime_id": 4074, "url": "https://animego.me/anime/fixture-4074", "title": "Fixture"}
+        video = (
+            '<i data-player="https://kodikplayer.com/serial/123/example/720p" '
+            'data-provider="kodik" data-ptranslation="1"></i>'
+        )
+        queue = (
+            '<select name="series"><option value="7" selected></option></select>'
+            + "".join(
+                f'<i class="player-video-bar__item" data-episode="{i + 4}" data-episode-number="{i}"></i>'
+                for i in (3, 4, 5)
+            ) + video
+        )
+        responses = {
+            "/player/4074": {"content": queue},
+            "/player/videos/8": {"content": "", "content_online": "<p>Нет видео</p>"},
+            "/player/videos/9": {"content": "", "content_online": "<p>Эпизод выйдет 31 декабря 2099</p>"},
+        }
+
+        def source(url, _host, **_kwargs):
+            path = urlsplit(url).path
+            if path in responses:
+                return json.dumps({"data": responses[path]})
+            self.assertEqual(url, task["url"])
+            return "<h1>Fixture</h1>"
+
+        with patch.object(catalog_scan, "read_source", side_effect=source):
+            payload = catalog_scan.collect_animego(task)
+        self.assertEqual([item["episode"]["number"] for item in payload["episodes"]], ["3"])
+        self.assertFalse(payload["full_content_checked"])
+        self.assertEqual(payload["metadata_error"], "AnimeGO сообщает «Нет видео» для серий: 4.")
 
     def test_http_extended_scan_does_not_require_source_sitemaps(self):
         self.add_title(12)

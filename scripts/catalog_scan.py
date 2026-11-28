@@ -175,9 +175,10 @@ def collect_animego(task):
         episodes = [animego.synthetic_episode(anime_id, task["title"])]
     if len(episodes) > animego_scans.MAX_RESULT_EPISODES:
         raise ValueError("AnimeGO episode count exceeds scan limit")
-    error = None
-    if not episodes:
-        error = "AnimeGO response has no episodes or players"
+    no_video = []
+    unreadable_episodes = 0
+    unknown_gaps = 0
+    malformed_players = 0
     snapshots = []
     for episode in episodes:
         episode_id = episode["id"]
@@ -187,19 +188,33 @@ def collect_animego(task):
             else:
                 _, _, providers, reason = animego_player(f"/player/videos/{episode_id}", card)
         except (ValueError, *NETWORK_ERRORS):
-            error = "AnimeGO did not return all episode players"
+            unreadable_episodes += 1
             continue
         unique = {}
         for provider in providers:
             if not provider["embed_url"] or not provider["provider_id"]:
-                error = "AnimeGO did not return all episode players"
+                malformed_players += 1
                 continue
             unique.setdefault((provider["provider_id"], provider["translation_id"]), provider)
         if unique:
             snapshots.append({"episode": episode, "providers": list(unique.values())})
+        elif (reason or "").casefold() == "нет видео":
+            number = str(episode["number"] or "")
+            no_video.append(number if re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,3})?", number) else f"#{episode_id}")
         elif not announced_episode(reason):
-            error = "AnimeGO did not return all episode players"
+            unknown_gaps += 1
 
+    errors = []
+    if no_video:
+        listed = ", ".join(no_video[:8])
+        suffix = f" и ещё {len(no_video) - 8}" if len(no_video) > 8 else ""
+        errors.append(f"AnimeGO сообщает «Нет видео» для серий: {listed}{suffix}.")
+    if unreadable_episodes:
+        errors.append(f"Не удалось получить ответ AnimeGO по сериям: {unreadable_episodes}.")
+    if unknown_gaps:
+        errors.append(f"AnimeGO не вернул плееры или объяснение их отсутствия для серий: {unknown_gaps}.")
+    if malformed_players:
+        errors.append(f"Пропущено неполных записей о плеерах AnimeGO: {malformed_players}.")
     payload = {"anime_id": anime_id, "episodes": snapshots}
     try:
         detail = read_source(card, "animego.me")
@@ -207,12 +222,12 @@ def collect_animego(task):
             raise ValueError("AnimeGO title markup could not be read")
         payload["detail_html"] = detail
     except (ValueError, *NETWORK_ERRORS):
-        error = "AnimeGO title details could not be read"
-    if not snapshots:
-        error = error or "AnimeGO returned no playable episode"
-    payload["full_content_checked"] = not error and len(snapshots) == len(episodes)
-    if error:
-        payload["metadata_error"] = error
+        errors.append("Не удалось обновить сведения карточки AnimeGO.")
+    if not snapshots and not errors:
+        errors.append("AnimeGO не вернул ни одной серии с плеером.")
+    payload["full_content_checked"] = not errors and len(snapshots) == len(episodes)
+    if errors:
+        payload["metadata_error"] = " ".join(errors)
     return payload
 
 
