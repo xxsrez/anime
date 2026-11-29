@@ -465,6 +465,35 @@
     }
   }
 
+  function updateFullscreenState() {
+    let fullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    try {
+      const parentDocument = window.parent.document;
+      const parentFullscreen = parentDocument.fullscreenElement || parentDocument.webkitFullscreenElement;
+      fullscreen ||= Boolean(parentFullscreen && window.frameElement && parentFullscreen.contains(window.frameElement));
+    } catch {
+      // A cross-origin embedding page cannot expose its fullscreen state.
+    }
+    if (fullscreen && settings.open) {
+      const restoreFocus = settings.contains(document.activeElement);
+      settings.open = false;
+      if (restoreFocus) video.focus();
+    }
+    player.classList.toggle("is-fullscreen", fullscreen);
+  }
+
+  document.addEventListener("fullscreenchange", updateFullscreenState);
+  document.addEventListener("webkitfullscreenchange", updateFullscreenState);
+  try {
+    if (window.parent !== window) {
+      window.parent.document.addEventListener("fullscreenchange", updateFullscreenState);
+      window.parent.document.addEventListener("webkitfullscreenchange", updateFullscreenState);
+    }
+  } catch {
+    // The player's own fullscreen events still work in a cross-origin frame.
+  }
+  updateFullscreenState();
+
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && settings.open) {
       settings.open = false;

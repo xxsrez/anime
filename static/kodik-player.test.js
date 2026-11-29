@@ -45,11 +45,14 @@ function setup(payload, { serial = null, movie = null, sourceId = "123", prefere
     play() { this.paused = false; this.ended = false; this.dispatch("play"); return Promise.resolve(); },
     pause() { if (!this.paused) { this.paused = true; this.dispatch("pause"); } },
   });
-  const parent = { postMessage: (message, origin) => sent.push([message, origin]), document: {} };
+  const parentListeners = {};
+  const parent = { postMessage: (message, origin) => sent.push([message, origin]), document: {
+    addEventListener: (event, callback) => { parentListeners[event] = callback; },
+  } };
   let scheduled = null;
   const windowListeners = {};
   const window = {
-    parent, addEventListener: (event, callback) => { windowListeners[event] = callback; },
+    parent, frameElement: new Element(), addEventListener: (event, callback) => { windowListeners[event] = callback; },
     matchMedia: () => ({ matches: false }),
     setTimeout: callback => { scheduled = callback; return 1; },
     clearTimeout: () => { scheduled = null; },
@@ -87,7 +90,7 @@ function setup(payload, { serial = null, movie = null, sourceId = "123", prefere
     },
   });
   vm.runInContext(source, context);
-  return { video, elements, sent, requested, players, document, documentListeners, windowListeners, parent, window, runTimer: () => scheduled?.() };
+  return { video, elements, sent, requested, players, document, documentListeners, windowListeners, parent, parentListeners, window, runTimer: () => scheduled?.() };
 }
 
 function keyEvent(key, extra = {}) {
@@ -407,6 +410,39 @@ test("physical F works with any layout and ignores repeat or editable targets", 
   player.documentListeners.keydown(keyEvent("ArrowRight", { target: button }));
   assert.equal(requests, 4, "F works on a focused button without assigning its arrow keys to seeking");
   assert.equal(player.video.currentTime, 0);
+});
+
+test("fullscreen state follows the player and its containing frame, then restores the bar", () => {
+  const { video, elements, document, documentListeners, parent, parentListeners, window } = setup({ streams: {} });
+  const isFullscreen = () => elements.player.classList.contains("is-fullscreen");
+  assert.equal(isFullscreen(), false);
+
+  elements["player-settings"].open = true;
+  elements.quality.insideSettings = true;
+  elements.quality.focus();
+  document.fullscreenElement = document.documentElement;
+  documentListeners.fullscreenchange();
+  assert.equal(isFullscreen(), true, "fullscreen requested inside the player");
+  assert.equal(elements["player-settings"].open, false, "hidden settings cannot intercept Escape");
+  assert.equal(document.activeElement, video, "focus returns to the video when settings are hidden");
+  document.fullscreenElement = null;
+  documentListeners.fullscreenchange();
+  assert.equal(isFullscreen(), false);
+
+  parent.document.fullscreenElement = { contains: element => element === window.frameElement };
+  parentListeners.fullscreenchange();
+  assert.equal(isFullscreen(), true, "fullscreen requested on the parent wrapper");
+  parent.document.fullscreenElement = { contains: () => false };
+  parentListeners.fullscreenchange();
+  assert.equal(isFullscreen(), false, "unrelated fullscreen content does not hide the bar");
+  parent.document.fullscreenElement = null;
+
+  parent.document.webkitFullscreenElement = { contains: element => element === window.frameElement };
+  parentListeners.webkitfullscreenchange();
+  assert.equal(isFullscreen(), true, "WebKit fullscreen events are supported");
+  parent.document.webkitFullscreenElement = null;
+  parentListeners.webkitfullscreenchange();
+  assert.equal(isFullscreen(), false);
 });
 
 test("player settings reflect quality and close without disturbing playback", async () => {
