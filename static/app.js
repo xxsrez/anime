@@ -253,7 +253,6 @@ const el = {
   appStatus: document.getElementById("app-status"),
 };
 
-let listImageObserver = null;
 let listMoreObserver = null;
 let titleTooltip = null;
 let titleTooltipTarget = null;
@@ -1121,35 +1120,6 @@ function shouldHandleSpaNavigation(event) {
     && !event.ctrlKey
     && !event.altKey
     && !event.shiftKey;
-}
-
-function observeListImage(img, src) {
-  if (!src) return;
-  if (!("IntersectionObserver" in window)) {
-    img.src = src;
-    return;
-  }
-  if (!listImageObserver) {
-    listImageObserver = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const image = entry.target;
-        image.src = image.dataset.src || "";
-        image.removeAttribute("data-src");
-        listImageObserver.unobserve(image);
-      }
-    }, {
-      root: el.list,
-      rootMargin: "180px 0px",
-    });
-  }
-  img.dataset.src = src;
-  listImageObserver.observe(img);
-}
-
-function resetListImageObserver() {
-  if (listImageObserver) listImageObserver.disconnect();
-  listImageObserver = null;
 }
 
 function selectedEpisodeIndex(episodes) {
@@ -2173,7 +2143,6 @@ function renderList({ append = false } = {}) {
     ? document.activeElement?.dataset?.id || null
     : null;
   hideTitleTooltip();
-  if (!append) resetListImageObserver();
   const total = currentShelfTotal();
   el.count.textContent = currentShelfCountLabel(total);
   renderRecommendationMeta();
@@ -2230,9 +2199,9 @@ function renderList({ append = false } = {}) {
 
     const img = document.createElement("img");
     img.alt = "";
-    img.loading = "lazy";
+    img.loading = "eager";
     img.decoding = "async";
-    observeListImage(img, item.cover_url || "");
+    if (item.cover_url) img.src = item.cover_url;
 
     const body = document.createElement("div");
     const titleRow = document.createElement("div");
