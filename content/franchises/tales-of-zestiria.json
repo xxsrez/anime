@@ -1,0 +1,10 @@
+{
+  "schema_version":1,"slug":"tales-of-zestiria","title":"Сказания Зестирии",
+  "summary":"Путешествие Сорея и его спутников в мире людей и серафимов.",
+  "guide":"Два сезона сериала смотрите по порядку выхода.",
+  "source":{"title":"ufotable: работы студии","url":"https://www.ufotable.com/works/index.html"},
+  "entries":[
+    {"key":"season-1","title":"Сказания Зестирии","subtitle":"Tales of Zestiria the Cross","kind":"Сериал","status":"finished","release_date":"2016-07-10","episode_count":12,"release_order":1,"watch_order":1,"story_role":"main","match":{"sources":["animego:4448"]}},
+    {"key":"season-2","title":"Сказания Зестирии 2","subtitle":"Tales of Zestiria the Cross 2nd Season","kind":"Сериал","status":"finished","release_date":"2017-01-08","episode_count":13,"release_order":2,"watch_order":2,"story_role":"main","match":{"sources":["animego:4449"]}}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1, "slug": "rage-of-bahamut", "title": "Ярость Бахамута",
+  "summary": "Фэнтезийные истории мира Мистарсии, где встречаются люди, боги и демоны.",
+  "guide": "Начните с «Генезиса», затем смотрите «Невинную душу».",
+  "source": {"title": "NBC Universal: Rage of Bahamut", "url": "https://nbcuni.co.jp/anime/lineup/past/index00710000.html"},
+  "entries": [
+    {"key":"genesis","title":"Ярость Бахамута: Генезис","subtitle":"Shingeki no Bahamut: Genesis","kind":"Сериал","status":"finished","release_date":"2014-10-06","episode_count":12,"release_order":1,"watch_order":1,"story_role":"main","match":{"sources":["animego:265"]}},
+    {"key":"virgin-soul","title":"Ярость Бахамута: Невинная душа","subtitle":"Shingeki no Bahamut: Virgin Soul","kind":"Сериал","status":"finished","release_date":"2017-04-08","episode_count":24,"release_order":2,"watch_order":2,"story_role":"main","match":{"sources":["animego:266"]}}
+  ]
+}

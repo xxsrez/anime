@@ -1,0 +1,10 @@
+{
+  "schema_version":1,"slug":"gate","title":"Врата: Там бьются наши воины",
+  "summary":"История экспедиции из современной Японии в мир за загадочными вратами.",
+  "guide":"Смотрите первую и вторую части сериала по порядку.",
+  "source":{"title":"AnimeGO: Врата","url":"https://animego.me/anime/vrata-tam-byutsya-nashi-voiny-ognedyshaschie-drakony-365"},
+  "entries":[
+    {"key":"part-1","title":"Врата: Там бьются наши воины","subtitle":"Gate: Jieitai Kanochi nite, Kaku Tatakaeri","kind":"Сериал","status":"finished","release_date":"2015-07-04","episode_count":12,"release_order":1,"watch_order":1,"story_role":"main","match":{"sources":["animego:364"]}},
+    {"key":"part-2","title":"Врата: Там бьются наши воины — Огнедышащие драконы","subtitle":"Gate: Jieitai Kanochi nite, Kaku Tatakaeri Part 2","kind":"Сериал","status":"finished","release_date":"2016-01-09","episode_count":12,"release_order":2,"watch_order":2,"story_role":"main","match":{"sources":["animego:365"]}}
+  ]
+}

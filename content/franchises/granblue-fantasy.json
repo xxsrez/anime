@@ -1,0 +1,11 @@
+{
+  "schema_version":1,"slug":"granblue-fantasy","title":"Фантазия Гранблю",
+  "summary":"Приключения Грана и его спутников в мире парящих островов.",
+  "guide":"Сначала смотрите первый сезон, затем второй; дополнительные эпизоды необязательны.",
+  "source":{"title":"Официальный сайт Granblue Fantasy The Animation","url":"https://anime.granbluefantasy.jp/"},
+  "entries":[
+    {"key":"season-1","title":"Фантазия Гранблю","subtitle":"Granblue Fantasy The Animation","kind":"Сериал","status":"finished","release_date":"2017-04-02","episode_count":13,"release_order":1,"watch_order":1,"story_role":"main","match":{"sources":["animego:411"]}},
+    {"key":"season-2","title":"Фантазия Гранблю 2","subtitle":"Granblue Fantasy The Animation Season 2","kind":"Сериал","status":"finished","release_date":"2019-10-05","episode_count":12,"release_order":2,"watch_order":2,"story_role":"main","match":{"sources":["animego:1245","yummyanime:5543"]}},
+    {"key":"season-2-extras","title":"Фантазия Гранблю 2: Глава Джиты","subtitle":"Granblue Fantasy The Animation Season 2 Extras","kind":"Спешл","status":"finished","release_date":"2020-03-28","episode_count":2,"release_order":3,"watch_order":3,"story_role":"optional","match":{"sources":["animego:1502","yummyanime:5436"]}}
+  ]
+}

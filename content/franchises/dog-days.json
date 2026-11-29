@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "slug": "dog-days",
+  "title": "Собачьи дни",
+  "original_title": "DOG DAYS",
+  "summary": "Приключения героев из нашего мира во Флониарде, где государства устраивают зрелищные состязания.",
+  "guide": "Три сезона основной истории смотрите по порядку выхода.",
+  "official_url": "https://www.dogdays.tv/",
+  "source": {"title": "Официальный сайт DOG DAYS", "url": "https://www.dogdays.tv/", "updated_at": "2026-11-29"},
+  "updated_at": "2026-11-29",
+  "entries": [
+    {"key": "season-1", "title": "Собачьи дни", "subtitle": "Dog Days", "kind": "Сериал", "status": "finished", "release_date": "2011-04-02", "release_end_date": "2011-06-25", "episode_count": 13, "release_order": 1, "watch_order": 1, "story_role": "main", "match": {"sources": ["animego:3106"]}},
+    {"key": "season-2", "title": "Собачьи дни 2", "subtitle": "Dog Days'", "kind": "Сериал", "status": "finished", "release_date": "2012-07-07", "release_end_date": "2012-09-29", "episode_count": 13, "release_order": 2, "watch_order": 2, "story_role": "main", "match": {"sources": ["animego:3107"]}},
+    {"key": "season-3", "title": "Собачьи дни 3", "subtitle": "Dog Days''", "kind": "Сериал", "status": "finished", "release_date": "2015-01-11", "release_end_date": "2015-03-29", "episode_count": 12, "release_order": 3, "watch_order": 3, "story_role": "main", "match": {"sources": ["animego:3108"]}}
+  ]
+}
