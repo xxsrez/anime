@@ -27,6 +27,7 @@ from functools import lru_cache
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import animego_scans
 import content_updates
@@ -62,6 +63,7 @@ MAX_CLIENT_ERROR_BYTES = 16 * 1024
 MAX_PERFORMANCE_EVENT_BYTES = 24 * 1024
 MAX_WATCH_METADATA_BYTES = 4096
 KODIK_RESOLVE_SLOTS = threading.BoundedSemaphore(4)
+COVER_FETCH_SLOTS = threading.BoundedSemaphore(8)
 MAX_CLIENT_ERROR_TEXT = 2048
 MAX_CLIENT_ERROR_COLLECTION_ITEMS = 20
 SYNC_MODES = {"hourly", "daily", "full"}
@@ -105,6 +107,28 @@ PLAYER_FRAME_SOURCES = tuple(
                    else (f"https://{host}/video_ext.php",) if host == animego_scans.VKVIDEO_EMBED_HOST
                    else (f"https://{host}", f"https://*.{host}"))
 )
+
+
+class NoCoverRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+@lru_cache(maxsize=128)
+def fetch_animego_cover(bucket, cover_id):
+    """Fetch only the fixed AnimeGO image host, without following redirects."""
+    if not re.fullmatch(r"[0-9a-f]{2}", bucket) or not re.fullmatch(r"[0-9a-f]{8,64}", cover_id):
+        raise ValueError("invalid cover identifier")
+    url = f"https://img.cdngos.com/anime/{bucket}/{cover_id}"
+    request = Request(url, headers={"User-Agent": "AnimeCatalog/1.0", "Accept": "image/webp,image/*"})
+    with COVER_FETCH_SLOTS, build_opener(NoCoverRedirect()).open(request, timeout=12) as response:
+        content_type = response.headers.get_content_type()
+        data = response.read(2 * 1024 * 1024 + 1)
+    if len(data) > 2 * 1024 * 1024 or not data:
+        raise ValueError("invalid cover size")
+    if content_type not in {"image/webp", "image/jpeg", "image/png", "image/gif"}:
+        raise ValueError("invalid cover content type")
+    return data, content_type
 
 
 def content_security_policy(script_nonce=None):
@@ -8559,6 +8583,16 @@ class AnimeHandler(BaseHTTPRequestHandler):
         user = self.current_user()
         if path.startswith("/api/") and not user:
             self.send_json({"error": "authentication required"}, 401)
+            return
+
+        cover_match = re.fullmatch(r"/api/covers/anime/([0-9a-f]{2})/([0-9a-f]{8,64})", path)
+        if cover_match:
+            try:
+                data, content_type = fetch_animego_cover(*cover_match.groups())
+            except (OSError, ValueError):
+                self.send_json({"error": "cover unavailable"}, 502)
+                return
+            self.send_binary(data, content_type)
             return
 
         native_player_match = re.fullmatch(r"/player/kodik/([1-9]\d{0,18})", path)

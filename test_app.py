@@ -2095,6 +2095,22 @@ assert.deepStrictEqual(rankedIds("zz"), []);
                 server.WATCHED_RECOMMENDATION_SEED_WEIGHT,
             )
 
+    def test_cover_proxy_requires_session_and_returns_image(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            path = "/api/covers/anime/65/659f8e0dae3dc844032465"
+            status, _, _ = self.request_test_server(db_path, "GET", path)
+            self.assertEqual(status, 401)
+            user_id = self.create_google_user(db_path, "cover-user", "cover@example.com")
+            token = self.create_session(db_path, user_id)
+            with patch.object(server, "fetch_animego_cover", return_value=(b"cover", "image/webp")) as fetch:
+                status, headers, body = self.request_test_server(
+                    db_path, "GET", path, headers={"Cookie": f"{server.SESSION_COOKIE_NAME}={token}"}
+                )
+            self.assertEqual((status, headers["Content-Type"], body), (200, "image/webp", b"cover"))
+            fetch.assert_called_once_with("65", "659f8e0dae3dc844032465")
+
     def test_api_requires_authenticated_session(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = f"{tmpdir}/animego.sqlite"

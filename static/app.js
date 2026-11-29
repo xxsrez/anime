@@ -1122,6 +1122,11 @@ function shouldHandleSpaNavigation(event) {
     && !event.shiftKey;
 }
 
+function displayCoverUrl(url) {
+  const match = String(url || "").match(/^https:\/\/img\.cdngos\.com\/anime\/([0-9a-f]{2})\/([0-9a-f]{8,64})$/);
+  return match ? `/api/covers/anime/${match[1]}/${match[2]}` : (url || "");
+}
+
 function selectedEpisodeIndex(episodes) {
   return episodes.findIndex(episode => String(episode.id) === String(state.selectedEpisodeId));
 }
@@ -2201,7 +2206,7 @@ function renderList({ append = false } = {}) {
     img.alt = "";
     img.loading = "eager";
     img.decoding = "async";
-    if (item.cover_url) img.src = item.cover_url;
+    if (item.cover_url) img.src = displayCoverUrl(item.cover_url);
 
     const body = document.createElement("div");
     const titleRow = document.createElement("div");
@@ -2598,7 +2603,7 @@ function renderContentUpdateRows(parent, items) {
     img.alt = "";
     img.loading = "lazy";
     img.decoding = "async";
-    if (item.cover_url) img.src = item.cover_url;
+    if (item.cover_url) img.src = displayCoverUrl(item.cover_url);
 
     const body = document.createElement("div");
     const title = document.createElement("strong");
@@ -3149,7 +3154,7 @@ function renderFranchiseTimelineEntry(franchise, entry, index) {
   card.className = "franchise-entry-card";
   card.classList.toggle("is-unavailable", !available);
 
-  const coverUrl = entry.cover_url || catalogItem?.cover_url;
+  const coverUrl = displayCoverUrl(entry.cover_url || catalogItem?.cover_url);
   if (coverUrl) {
     const poster = document.createElement("img");
     poster.className = "franchise-entry-poster";
@@ -3439,7 +3444,7 @@ function renderDetail() {
   el.franchiseDetailView.hidden = true;
   el.titleDetailView.hidden = false;
 
-  el.poster.src = detail.cover_url || "";
+  el.poster.src = displayCoverUrl(detail.cover_url);
   el.poster.alt = detail.title || "";
   const scoreText = ratingText(detail);
   el.meta.textContent = [detail.editorial_status === "needs_review" ? "Требует оформления" : null, detail.kind, frontendRuntime.releaseStatusLabel(detail.status), scoreText, sourceLabelList(detail)].filter(Boolean).join(" · ");
