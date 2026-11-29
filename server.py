@@ -44,6 +44,7 @@ from scrape_animego import (
     parse_rating_number,
 )
 from scripts.operation_lock import DatabaseOperationLock, OperationLockError
+from scripts.http_safety import public_host_addresses
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DB = ROOT / "db" / "animego.sqlite"
@@ -64,6 +65,12 @@ MAX_PERFORMANCE_EVENT_BYTES = 24 * 1024
 MAX_WATCH_METADATA_BYTES = 4096
 KODIK_RESOLVE_SLOTS = threading.BoundedSemaphore(4)
 COVER_FETCH_SLOTS = threading.BoundedSemaphore(8)
+IMAGE_PROXY_HOSTS = frozenset({
+    "img.cdngos.com", "img.animego.me", "yummyanime.tv", "static.yani.tv",
+    "ru.yummyani.me", "static.kinoafisha.info", "kinogoo.fm", "kinogo.org",
+    "s4.anilist.co", "www.film.ru", "shikimori.io", "cdn.myanimelist.net",
+    "lh3.googleusercontent.com",
+})
 MAX_CLIENT_ERROR_TEXT = 2048
 MAX_CLIENT_ERROR_COLLECTION_ITEMS = 20
 SYNC_MODES = {"hourly", "daily", "full"}
@@ -128,6 +135,35 @@ def fetch_animego_cover(bucket, cover_id):
         raise ValueError("invalid cover size")
     if content_type not in {"image/webp", "image/jpeg", "image/png", "image/gif"}:
         raise ValueError("invalid cover content type")
+    return data, content_type
+
+
+def validate_image_proxy_url(value):
+    if not isinstance(value, str) or len(value) > 2048 or re.search(r"[\x00-\x20\x7f]", value):
+        raise ValueError("invalid image URL")
+    parsed = urlparse(value)
+    if (parsed.scheme != "https" or parsed.hostname not in IMAGE_PROXY_HOSTS
+            or parsed.netloc != parsed.hostname or not parsed.path.startswith("/") or parsed.fragment):
+        raise ValueError("image URL is not allowed")
+    return value
+
+
+@lru_cache(maxsize=128)
+def fetch_external_image(url):
+    url = validate_image_proxy_url(url)
+    public_host_addresses(urlparse(url).hostname, 443)
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/webp,image/*"})
+    with COVER_FETCH_SLOTS, build_opener(NoCoverRedirect()).open(request, timeout=12) as response:
+        content_type = response.headers.get_content_type()
+        data = response.read(2 * 1024 * 1024 + 1)
+    signatures = {
+        "image/jpeg": data.startswith(b"\xff\xd8\xff"),
+        "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/gif": data.startswith((b"GIF87a", b"GIF89a")),
+        "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP",
+    }
+    if len(data) > 2 * 1024 * 1024 or not signatures.get(content_type, False):
+        raise ValueError("invalid image response")
     return data, content_type
 
 
@@ -8583,6 +8619,24 @@ class AnimeHandler(BaseHTTPRequestHandler):
         user = self.current_user()
         if path.startswith("/api/") and not user:
             self.send_json({"error": "authentication required"}, 401)
+            return
+
+        if path == "/api/covers/proxy":
+            values = parse_qs(parsed.query, keep_blank_values=True).get("url", [])
+            if len(values) != 1:
+                self.send_json({"error": "invalid image URL"}, 400)
+                return
+            try:
+                url = validate_image_proxy_url(values[0])
+            except ValueError:
+                self.send_json({"error": "invalid image URL"}, 400)
+                return
+            try:
+                data, content_type = fetch_external_image(url)
+            except (OSError, ValueError):
+                self.send_json({"error": "image unavailable"}, 502)
+                return
+            self.send_binary(data, content_type)
             return
 
         cover_match = re.fullmatch(r"/api/covers/anime/([0-9a-f]{2})/([0-9a-f]{8,64})", path)

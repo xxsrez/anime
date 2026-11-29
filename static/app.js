@@ -468,7 +468,7 @@ function renderAccount() {
   el.accountRow.hidden = false;
   if (state.user.picture_url) {
     el.accountAvatar.textContent = "";
-    el.accountAvatar.style.backgroundImage = `url(${JSON.stringify(state.user.picture_url)})`;
+    el.accountAvatar.style.backgroundImage = `url(${JSON.stringify(displayCoverUrl(state.user.picture_url))})`;
   } else {
     el.accountAvatar.style.backgroundImage = "";
     el.accountAvatar.textContent = userInitials(state.user);
@@ -1123,8 +1123,9 @@ function shouldHandleSpaNavigation(event) {
 }
 
 function displayCoverUrl(url) {
-  const match = String(url || "").match(/^https:\/\/img\.cdngos\.com\/anime\/([0-9a-f]{2})\/([0-9a-f]{8,64})$/);
-  return match ? `/api/covers/anime/${match[1]}/${match[2]}` : (url || "");
+  const value = String(url || "");
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  return value.startsWith("https://") ? `/api/covers/proxy?url=${encodeURIComponent(value)}` : "";
 }
 
 function selectedEpisodeIndex(episodes) {

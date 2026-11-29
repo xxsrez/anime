@@ -2095,6 +2095,24 @@ assert.deepStrictEqual(rankedIds("zz"), []);
                 server.WATCHED_RECOMMENDATION_SEED_WEIGHT,
             )
 
+    def test_general_image_proxy_authentication_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            path = "/api/covers/proxy?" + urlencode({"url": "https://shikimori.io/a.jpg"})
+            status, _, _ = self.request_test_server(db_path, "GET", path)
+            self.assertEqual(status, 401)
+            user_id = self.create_google_user(db_path, "image-user", "image@example.com")
+            token = self.create_session(db_path, user_id)
+            cookie = {"Cookie": f"{server.SESSION_COOKIE_NAME}={token}"}
+            with patch.object(server, "fetch_external_image", return_value=(b"cover", "image/jpeg")) as fetch:
+                status, headers, body = self.request_test_server(db_path, "GET", path, headers=cookie)
+                self.assertEqual((status, headers["Content-Type"], body), (200, "image/jpeg", b"cover"))
+                fetch.assert_called_once_with("https://shikimori.io/a.jpg")
+                status, _, _ = self.request_test_server(db_path, "GET", "/api/covers/proxy?url=https://127.0.0.1/a", headers=cookie)
+                self.assertEqual(status, 400)
+                self.assertEqual(fetch.call_count, 1)
+
     def test_cover_proxy_requires_session_and_returns_image(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = f"{tmpdir}/animego.sqlite"
