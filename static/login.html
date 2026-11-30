@@ -24,11 +24,29 @@
         </div>
         <span class="status-dot" aria-hidden="true"></span>
       </div>
-      <div id="one-tap-anchor"></div>
-      <div id="google-button" class="google-button-wrap"></div>
+      <section id="safari-guide" class="safari-guide" hidden aria-labelledby="safari-guide-title">
+        <h2 id="safari-guide-title">Удобнее в Safari</h2>
+        <p>Откройте ссылку в Safari: там вы, возможно, уже вошли в Anime Catalog.</p>
+        <ol>
+          <li>Нажмите значок Safari на панели браузера.</li>
+          <li>Если значка нет, откройте меню <strong>•••</strong> или <strong>«Поделиться»</strong> и выберите <strong>«Открыть в Safari»</strong>.</li>
+        </ol>
+        <button id="copy-safari-link" class="login-secondary" type="button">Скопировать ссылку для Safari</button>
+        <input id="safari-link" class="safari-link" aria-label="Ссылка для Safari" readonly hidden>
+        <p id="copy-safari-state" class="safari-note" role="status"></p>
+        <p class="safari-note">Можно продолжить здесь, но в некоторых приложениях Google не разрешает вход.</p>
+      </section>
+      <noscript><p class="safari-note">На iPhone можно открыть эту страницу в Safari через меню приложения или «Поделиться».</p></noscript>
+      <a id="google-start" class="login-primary" href="/api/auth/google/start">Войти через Google</a>
+      <details id="google-alternative" class="login-alternative" hidden>
+        <summary>Другой способ входа</summary>
+        <div id="one-tap-anchor"></div>
+        <div id="google-button" class="google-button-wrap"></div>
+      </details>
       <p id="login-state" class="login-state" aria-live="polite"></p>
     </section>
   </main>
+  <script src="/static/login-entry.js"></script>
   <script src="/static/login.js"></script>
 </body>
 </html>

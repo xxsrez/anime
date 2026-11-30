@@ -662,6 +662,19 @@ def ensure_auth_schema(con):
         )
         changed = True
 
+    if not con.execute("select 1 from sqlite_master where type = 'table' and name = 'login_auth_uses'").fetchone():
+        con.execute(
+            """
+            create table login_auth_uses (
+                kind text not null,
+                value_hash text not null,
+                expires_at text not null,
+                primary key (kind, value_hash)
+            )
+            """
+        )
+        changed = True
+
     changed |= ensure_index(
         con,
         "idx_sessions_user_id",
@@ -1570,6 +1583,7 @@ def check_database_readiness(path):
                 "users": {"id", "google_sub"},
                 "sessions": {"token_hash", "user_id", "expires_at", "revoked_at"},
                 "login_handoffs": {"code_hash", "user_id", "expires_at"},
+                "login_auth_uses": {"kind", "value_hash", "expires_at"},
                 "user_title_state": {
                     "user_id",
                     "anime_id",
@@ -6721,10 +6735,52 @@ def session_user_is_allowed(row):
     return True
 
 
-def authenticate_google_credential(credential, db_path=None):
+def authenticate_google_credential(
+    credential, db_path=None, *, expected_nonce=None, auth_state=None,
+):
     profile = verify_google_credential(credential)
+    if expected_nonce is not None:
+        nonce = profile.get("nonce")
+        if (
+            not isinstance(nonce, str)
+            or not nonce.isascii()
+            or not hmac.compare_digest(nonce, expected_nonce)
+        ):
+            raise AuthError(GOOGLE_AUTH_STATE_ERROR)
     con = connect(db_path)
     try:
+        if auth_state is not None:
+            con.execute("begin immediate")
+            created_at = now_iso()
+            expires_at = dt.datetime.fromtimestamp(
+                int(auth_state["iat"]) + GOOGLE_AUTH_STATE_TTL_SECONDS + 60,
+                dt.timezone.utc,
+            ).isoformat(timespec="seconds")
+            con.execute("delete from login_auth_uses where expires_at <= ?", (created_at,))
+            claimed = con.execute(
+                "insert or ignore into login_auth_uses(kind, value_hash, expires_at) values ('state', ?, ?)",
+                (session_token_hash(auth_state["nonce"]), expires_at),
+            )
+            if claimed.rowcount != 1:
+                raise AuthError(GOOGLE_AUTH_STATE_ERROR)
+            user = upsert_google_user(con, profile)
+            code = secrets.token_urlsafe(32)
+            handoff_expires_at = (
+                dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=LOGIN_HANDOFF_TTL_SECONDS)
+            ).isoformat(timespec="seconds")
+            con.execute("delete from login_handoffs where expires_at <= ?", (created_at,))
+            con.execute(
+                """
+                insert into login_handoffs(code_hash, user_id, next_path, created_at, expires_at)
+                values (?, ?, ?, ?, ?)
+                """,
+                (
+                    session_token_hash(f"{auth_state['browser_hash']}:{code}"),
+                    user["id"], safe_next_path(auth_state.get("next")), created_at, handoff_expires_at,
+                ),
+            )
+            con.commit()
+            return {"user": public_user(user), "complete_url": f"/api/auth/complete?code={quote(code, safe='')}"}
         user = upsert_google_user(con, profile)
         token, expires_at = create_session(con, user["id"])
         con.commit()
@@ -6733,6 +6789,9 @@ def authenticate_google_credential(credential, db_path=None):
             "token": token,
             "expires_at": expires_at,
         }
+    except Exception:
+        con.rollback()
+        raise
     finally:
         con.close()
 
@@ -7742,11 +7801,16 @@ def base64url_encode(data):
 
 
 def base64url_decode(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError("non-canonical base64url")
     padding = "=" * (-len(value) % 4)
-    return base64.urlsafe_b64decode(f"{value}{padding}")
+    decoded = base64.urlsafe_b64decode(f"{value}{padding}")
+    if base64url_encode(decoded) != value:
+        raise ValueError("non-canonical base64url")
+    return decoded
 
 
-def sign_google_auth_state(next_path, browser_binding):
+def sign_google_auth_state(next_path, browser_binding, *, flow=None):
     if not browser_binding:
         raise AuthError(GOOGLE_AUTH_STATE_ERROR)
     payload = {
@@ -7755,6 +7819,8 @@ def sign_google_auth_state(next_path, browser_binding):
         "nonce": secrets.token_urlsafe(16),
         "browser_hash": session_token_hash(browser_binding),
     }
+    if flow:
+        payload["flow"] = flow
     payload_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     signature = hmac.new(google_auth_state_secret(), payload_bytes, hashlib.sha256).digest()
     return f"{base64url_encode(payload_bytes)}.{base64url_encode(signature)}"
@@ -7852,7 +7918,7 @@ def create_login_handoff(session_token, next_path, db_path=None, *, browser_bind
     return code
 
 
-def consume_login_handoff(code, db_path=None, *, browser_binding=""):
+def consume_login_handoff(code, db_path=None, *, browser_binding="", preserve_session=False):
     if not code or not browser_binding:
         raise AuthError("Сессия входа истекла. Попробуйте войти еще раз.")
     code_hash = session_token_hash(f"{session_token_hash(browser_binding)}:{code}")
@@ -7889,7 +7955,19 @@ def consume_login_handoff(code, db_path=None, *, browser_binding=""):
             "delete from login_handoffs where code_hash = ?",
             (code_hash,),
         )
-        token, _ = create_session(con, row["user_id"])
+        token = None
+        if not preserve_session:
+            browser_hash = session_token_hash(browser_binding)
+            con.execute("delete from login_auth_uses where expires_at <= ?", (timestamp,))
+            claim_expires_at = (
+                dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=LOGIN_HANDOFF_TTL_SECONDS)
+            ).isoformat(timespec="seconds")
+            claimed = con.execute(
+                "insert or ignore into login_auth_uses(kind, value_hash, expires_at) values ('browser', ?, ?)",
+                (browser_hash, claim_expires_at),
+            )
+            if claimed.rowcount == 1:
+                token, _ = create_session(con, row["user_id"])
         con.commit()
     except AuthError:
         if con.in_transaction:
@@ -8284,11 +8362,11 @@ class AnimeHandler(BaseHTTPRequestHandler):
                 values.append(value)
         return values[0] if len(values) == 1 else ""
 
-    def login_browser_cookie_header(self, binding):
+    def login_browser_cookie_header(self, binding, *, max_age=None):
         parts = [
             f"{LOGIN_BROWSER_COOKIE_NAME}={binding}",
             "Path=/", "HttpOnly", "SameSite=Lax",
-            f"Max-Age={GOOGLE_AUTH_STATE_TTL_SECONDS + LOGIN_HANDOFF_TTL_SECONDS}",
+            f"Max-Age={GOOGLE_AUTH_STATE_TTL_SECONDS + LOGIN_HANDOFF_TTL_SECONDS if max_age is None else max_age}",
         ]
         if session_cookie_secure():
             parts.append("Secure")
@@ -8376,6 +8454,18 @@ class AnimeHandler(BaseHTTPRequestHandler):
         scheme = "https" if forwarded_proto == "https" else "http"
         return f"{scheme}://{host}"
 
+    def google_redirect_uri(self):
+        # Never build an OAuth callback from an arbitrary Host header. These are
+        # this deployment's documented origins and registered Google callbacks.
+        origin = self.request_origin().lower()
+        if origin not in {
+            "https://anime-srez.up.railway.app",
+            "http://127.0.0.1:8765",
+            "http://localhost:8765",
+        }:
+            raise AuthConfigError("неизвестный адрес приложения для входа через Google")
+        return f"{origin}/api/auth/google"
+
     def current_user_is_admin(self):
         user = self.current_user()
         return bool(user and user.get("is_admin"))
@@ -8408,12 +8498,12 @@ class AnimeHandler(BaseHTTPRequestHandler):
         next_path = quote(safe_next_path(self.path), safe="")
         self.send_redirect(f"/login?next={next_path}")
 
-    def redirect_to_login_auth_error(self, message, next_path=None):
+    def redirect_to_login_auth_error(self, message, next_path=None, *, status=302):
         next_path = safe_next_path(next_path or "/")
         params = {"auth_error": message}
         if next_path != "/":
             params["next"] = next_path
-        self.send_redirect(f"/login?{urlencode(params)}")
+        self.send_redirect(f"/login?{urlencode(params)}", status=status)
 
     def is_google_redirect_request(self):
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0]
@@ -8421,7 +8511,7 @@ class AnimeHandler(BaseHTTPRequestHandler):
 
     def send_google_auth_error(self, message, status, is_redirect_flow, next_path=None):
         if is_redirect_flow:
-            self.redirect_to_login_auth_error(message, next_path)
+            self.redirect_to_login_auth_error(message, next_path, status=303)
             return
         self.send_json({"error": message}, status)
 
@@ -8544,12 +8634,45 @@ class AnimeHandler(BaseHTTPRequestHandler):
             self.send_json(result)
             return
 
+        if path == "/api/auth/google/start":
+            next_path = safe_next_path(parse_qs(parsed.query).get("next", ["/"])[0])
+            if self.current_user():
+                self.send_redirect(next_path)
+                return
+            client_id = google_client_id()
+            if not client_id:
+                self.redirect_to_login_auth_error("Google OAuth Client ID не настроен", next_path)
+                return
+            browser_binding = self.login_browser_binding() or secrets.token_urlsafe(32)
+            try:
+                redirect_uri = self.google_redirect_uri()
+                state = sign_google_auth_state(next_path, browser_binding, flow="oidc")
+                nonce = google_auth_state_payload(state)["nonce"]
+            except AuthConfigError as exc:
+                self.redirect_to_login_auth_error(f"Ошибка конфигурации: {exc}", next_path)
+                return
+            params = urlencode({
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "id_token",
+                "response_mode": "form_post",
+                "scope": "openid email profile",
+                "state": state,
+                "nonce": nonce,
+                "hl": "ru",
+            })
+            self.send_redirect(
+                f"https://accounts.google.com/o/oauth2/v2/auth?{params}",
+                headers=[("Set-Cookie", self.login_browser_cookie_header(browser_binding))],
+            )
+            return
+
         if path == "/api/auth/config":
             client_id = google_client_id()
             next_path = safe_next_path(parse_qs(parsed.query).get("next", ["/"])[0])
             browser_binding = self.login_browser_binding() or secrets.token_urlsafe(32)
             try:
-                state = sign_google_auth_state(next_path, browser_binding) if client_id else ""
+                state = sign_google_auth_state(next_path, browser_binding, flow="gis") if client_id else ""
             except AuthConfigError as exc:
                 self.send_json(
                     {
@@ -8566,28 +8689,47 @@ class AnimeHandler(BaseHTTPRequestHandler):
                     "configured": bool(client_id),
                     "client_id": client_id,
                     "state": state,
+                    "nonce": google_auth_state_payload(state)["nonce"] if state else "",
                 },
                 headers=[("Set-Cookie", self.login_browser_cookie_header(browser_binding))] if client_id else None,
             )
             return
 
         if path == "/login":
+            next_path = safe_next_path(parse_qs(parsed.query).get("next", ["/"])[0])
             if self.current_user():
-                next_path = safe_next_path(parse_qs(parsed.query).get("next", ["/"])[0])
                 self.send_redirect(next_path)
                 return
-            self.send_static("login.html")
+            start_path = f"/api/auth/google/start?{urlencode({'next': next_path})}"
+            login_page = (STATIC_DIR / "login.html").read_text(encoding="utf-8")
+            login_page = login_page.replace(
+                'href="/api/auth/google/start"',
+                f'href="{html.escape(start_path, quote=True)}"',
+                1,
+            )
+            self.send_html(login_page, headers=[("Cross-Origin-Opener-Policy", "same-origin-allow-popups")])
             return
 
         if path == "/api/auth/complete":
+            existing_user = self.current_user()
             try:
                 token, next_path = consume_login_handoff(
                     parse_qs(parsed.query).get("code", [""])[0],
                     self.server.db_path,
                     browser_binding=self.login_browser_binding(),
+                    preserve_session=bool(existing_user),
                 )
             except AuthError as exc:
+                if existing_user:
+                    self.send_redirect("/")
+                    return
                 self.redirect_to_login_auth_error(str(exc) or "Не удалось войти через Google")
+                return
+            if existing_user:
+                self.send_redirect(next_path)
+                return
+            if token is None:
+                self.send_redirect(f"/login?{urlencode({'next': next_path, 'auth_complete': '1', 'auth_wait': '1'})}")
                 return
             self.send_login_complete_page(token, next_path)
             return
@@ -9089,7 +9231,21 @@ class AnimeHandler(BaseHTTPRequestHandler):
                     next_path = verify_google_auth_state(
                         payload.get("state"), self.login_browser_binding()
                     )
-                auth = authenticate_google_credential(payload.get("credential"), self.server.db_path)
+                if auth_state.get("flow") == "oidc":
+                    if not is_redirect_flow or not payload.get("id_token") or payload.get("credential"):
+                        raise AuthError("Google не завершил вход. Попробуйте ещё раз.")
+                    credential = payload["id_token"]
+                else:
+                    if auth_state.get("flow") not in {None, "gis"} or payload.get("id_token"):
+                        raise AuthError(GOOGLE_AUTH_STATE_ERROR)
+                    credential = payload.get("credential")
+                nonce = auth_state.get("nonce")
+                if not isinstance(nonce, str) or not re.fullmatch(r"[A-Za-z0-9_-]{22}", nonce):
+                    raise AuthError(GOOGLE_AUTH_STATE_ERROR)
+                auth = authenticate_google_credential(
+                    credential, self.server.db_path, expected_nonce=nonce,
+                    auth_state=auth_state,
+                )
             except ClientErrorPayloadTooLarge:
                 self.send_google_auth_error("payload too large", 413, is_redirect_flow, next_path)
                 return
@@ -9115,13 +9271,9 @@ class AnimeHandler(BaseHTTPRequestHandler):
                     next_path,
                 )
                 return
-            code = create_login_handoff(
-                auth["token"], next_path, self.server.db_path,
-                browser_binding_hash=auth_state["browser_hash"],
-            )
-            complete_url = f"/api/auth/complete?code={quote(code, safe='')}"
+            complete_url = auth["complete_url"]
             if is_redirect_flow:
-                self.send_redirect(complete_url)
+                self.send_redirect(complete_url, status=303)
                 return
             self.send_json(
                 {"user": auth["user"], "complete_url": complete_url},
@@ -9133,7 +9285,10 @@ class AnimeHandler(BaseHTTPRequestHandler):
                 revoke_session(token, self.server.db_path)
             self.send_json(
                 {"ok": True},
-                headers=[("Set-Cookie", self.clear_session_cookie_header())],
+                headers=[
+                    ("Set-Cookie", self.login_browser_cookie_header("", max_age=0)),
+                    ("Set-Cookie", self.clear_session_cookie_header()),
+                ],
             )
             return
 

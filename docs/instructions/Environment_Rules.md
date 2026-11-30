@@ -30,9 +30,9 @@ printf 'GOOGLE_CLIENT_ID=%s\n' '...apps.googleusercontent.com' > .env
 
 The Google OAuth client must be type `Web application`. Add the exact dev URL
 origin you open in the browser to Authorized JavaScript origins, usually
-`http://127.0.0.1:8765` and optionally `http://localhost:8765`. The normal
-login button uses Google Identity Services popup callbacks, so Authorized
-redirect URIs are not needed for the standard local login path.
+`http://127.0.0.1:8765` and optionally `http://localhost:8765`. Register the
+matching `/api/auth/google` URLs as Authorized redirect URIs for the direct
+Google sign-in flow. The Google Identity Services button is a manual fallback.
 Set `ANIME_ADMIN_EMAIL` in the environment that should expose `/admin`. Admin
 access is checked server-side and is intentionally separate from
 `ANIME_AUTH_ALLOWED_EMAILS`; when the email allowlist is enabled, include the

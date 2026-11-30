@@ -284,7 +284,7 @@ function renderRecentActivity(items, telemetryStartedAt) {
 
 async function logout() {
   await api("/api/logout", { method: "POST" });
-  window.location.replace("/login");
+  window.location.replace("/login?logged_out=1");
 }
 
 async function boot() {

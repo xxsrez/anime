@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import http.client
 import importlib.util
@@ -2817,28 +2818,312 @@ assert.deepStrictEqual(rankedIds("zz"), []);
             self.assertIn("unhandled request error", server_log)
             self.assertIn("RuntimeError: boom", server_log)
 
+    def test_direct_google_start_binds_state_and_uses_registered_callback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            with patch.dict(os.environ, {"ANIME_PUBLIC_URL": "", "GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com"}):
+                status, headers, _ = self.request_test_server(
+                    db_path, "GET", "/api/auth/google/start?next=%2Ftitle%3Fepisode%3D3",
+                    headers={"Host": "127.0.0.1:8765"},
+                )
+            self.assertEqual(status, 302)
+            destination = urlparse(headers["Location"])
+            self.assertEqual((destination.scheme, destination.netloc, destination.path),
+                             ("https", "accounts.google.com", "/o/oauth2/v2/auth"))
+            params = parse_qs(destination.query)
+            self.assertEqual(params["redirect_uri"], ["http://127.0.0.1:8765/api/auth/google"])
+            self.assertEqual(params["response_type"], ["id_token"])
+            self.assertEqual(params["response_mode"], ["form_post"])
+            binding = headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
+            signed_state = server.google_auth_state_payload(params["state"][0])
+            self.assertEqual(signed_state["flow"], "oidc")
+            self.assertEqual(params["nonce"], [signed_state["nonce"]])
+            self.assertEqual(server.verify_google_auth_state(params["state"][0], binding), "/title?episode=3")
+            self.assertIn("HttpOnly", headers["Set-Cookie"])
+            self.assertIn("SameSite=Lax", headers["Set-Cookie"])
+            self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_direct_google_start_respects_existing_session_and_rejects_unknown_host(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            user_id = self.create_google_user(db_path, "direct-existing", "existing@example.com")
+            token = self.create_session(db_path, user_id)
+            with patch.dict(os.environ, {"ANIME_PUBLIC_URL": "", "GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com"}):
+                status, headers, _ = self.request_test_server(
+                    db_path, "GET", "/api/auth/google/start?next=%2Fwanted",
+                    headers={"Host": "127.0.0.1:8765", "Cookie": f"{server.SESSION_COOKIE_NAME}={token}"},
+                )
+                self.assertEqual((status, headers["Location"]), (302, "/wanted"))
+                status, headers, _ = self.request_test_server(
+                    db_path, "GET", "/api/auth/google/start?next=%2Fwanted",
+                    headers={"Host": "evil.example", "X-Forwarded-Proto": "https"},
+                )
+            self.assertEqual(status, 302)
+            self.assertEqual(urlparse(headers["Location"]).path, "/login")
+            self.assertIn("auth_error", parse_qs(urlparse(headers["Location"]).query))
+
+    def test_direct_google_form_post_checks_nonce_and_browser_before_session(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            state = server.sign_google_auth_state("/wanted?episode=3", self.login_binding, flow="oidc")
+            nonce = server.google_auth_state_payload(state)["nonce"]
+            profile = {"sub": "direct-google-user", "email": "direct@example.com", "email_verified": True, "nonce": nonce}
+            body = urlencode({"id_token": "fake-id-token", "state": state})
+            with patch.object(server, "verify_google_credential", return_value=profile):
+                status, headers, _ = self.request_test_server(
+                    db_path, "POST", "/api/auth/google",
+                    headers={"Content-Type": "application/x-www-form-urlencoded"}, body=body,
+                )
+            self.assertEqual(status, 303)
+            complete = headers["Location"]
+            self.assertNotIn("Set-Cookie", headers)
+            status, _, _ = self.request_test_server(
+                db_path, "GET", complete,
+                headers={"Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={'b' * 43}"},
+            )
+            self.assertEqual(status, 302)
+            status, headers, body = self.request_test_server(
+                db_path, "GET", complete,
+                headers={"Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}"},
+            )
+            self.assertEqual(status, 200)
+            session = headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
+            self.assertEqual(server.get_session_user(session, db_path)["email"], "direct@example.com")
+            self.assertIn(b"/wanted?episode=3", body)
+            status, _, _ = self.request_test_server(
+                db_path, "GET", complete,
+                headers={"Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}"},
+            )
+            self.assertEqual(status, 302)
+
+    def test_direct_google_form_post_rejects_nonce_mismatch_before_user_creation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            state = server.sign_google_auth_state("/wanted", self.login_binding, flow="oidc")
+            profile = {"sub": "bad-nonce-user", "email": "bad@example.com", "email_verified": True, "nonce": "wrong"}
+            with patch.object(server, "verify_google_credential", return_value=profile):
+                status, headers, _ = self.request_test_server(
+                    db_path, "POST", "/api/auth/google",
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    body=urlencode({"id_token": "fake-id-token", "state": state}),
+                )
+            self.assertEqual(status, 303)
+            self.assertEqual(urlparse(headers["Location"]).path, "/login")
+            with closing(server.connect(db_path)) as con:
+                self.assertIsNone(con.execute("select id from users where google_sub = ?", ("bad-nonce-user",)).fetchone())
+
+    def test_gis_rejects_token_from_a_different_login_transaction(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            oidc = server.sign_google_auth_state("/", self.login_binding, flow="oidc")
+            gis = server.sign_google_auth_state("/", self.login_binding, flow="gis")
+            profile = {"sub": "other-transaction", "email": "other@example.com", "email_verified": True,
+                       "nonce": server.google_auth_state_payload(oidc)["nonce"]}
+            with patch.object(server, "verify_google_credential", return_value=profile):
+                status, _, _ = self.request_test_server(
+                    db_path, "POST", "/api/auth/google",
+                    headers={"Content-Type": "application/json",
+                             "Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}"},
+                    body=json.dumps({"credential": "token-from-oidc", "state": gis}),
+                )
+            self.assertEqual(status, 401)
+            with closing(server.connect(db_path)) as con:
+                self.assertIsNone(con.execute("select id from users where google_sub = ?", ("other-transaction",)).fetchone())
+
+    def test_auth_state_rejects_noncanonical_encodings(self):
+        state = server.sign_google_auth_state("/wanted", self.login_binding, flow="gis")
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        last_index = alphabet.index(state[-1])
+        self.assertEqual(last_index % 4, 0)
+        equivalent_signature = state[:-1] + alphabet[last_index + 1]
+        for modified in (state + "=", state + "!!!!", state.replace(".", "=."), equivalent_signature):
+            with self.subTest(state=modified[-10:]):
+                with self.assertRaises(server.AuthError):
+                    server.google_auth_state_payload(modified)
+
+    def test_state_nonce_is_single_use_even_across_different_signed_states(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            with patch.object(server.secrets, "token_urlsafe", return_value="N" * 22):
+                states = [server.sign_google_auth_state(path, self.login_binding, flow="gis")
+                          for path in ("/first", "/second")]
+            profile = {"sub": "nonce-reuse", "email": "reuse@example.com", "email_verified": True, "nonce": "N" * 22}
+            with patch.object(server, "verify_google_credential", return_value=profile):
+                statuses = [self.request_test_server(
+                    db_path, "POST", "/api/auth/google",
+                    headers={"Content-Type": "application/json",
+                             "Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}"},
+                    body=json.dumps({"credential": "fake", "state": state}),
+                )[0] for state in states]
+            self.assertEqual(statuses, [200, 401])
+            with closing(server.connect(db_path)) as con:
+                self.assertEqual(con.execute("select count(*) from login_handoffs").fetchone()[0], 1)
+
+    def test_failed_handoff_creation_rolls_back_state_consumption(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            state = server.sign_google_auth_state("/wanted", self.login_binding, flow="gis")
+            state_payload = server.google_auth_state_payload(state)
+            profile = {"sub": "rollback-user", "email": "rollback@example.com", "email_verified": True,
+                       "nonce": state_payload["nonce"]}
+            with patch.object(server, "verify_google_credential", return_value=profile):
+                with patch.object(server, "upsert_google_user", side_effect=RuntimeError("test failure")):
+                    with self.assertRaises(RuntimeError):
+                        server.authenticate_google_credential(
+                            "fake", db_path, expected_nonce=state_payload["nonce"], auth_state=state_payload,
+                        )
+                with closing(server.connect(db_path)) as con:
+                    self.assertEqual(con.execute("select count(*) from login_auth_uses").fetchone()[0], 0)
+                result = server.authenticate_google_credential(
+                    "fake", db_path, expected_nonce=state_payload["nonce"], auth_state=state_payload,
+                )
+            self.assertTrue(result["complete_url"].startswith("/api/auth/complete?code="))
+
+    def test_simultaneous_google_callbacks_consume_state_once(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            state = server.sign_google_auth_state("/wanted", self.login_binding, flow="gis")
+            nonce = server.google_auth_state_payload(state)["nonce"]
+            profile = {"sub": "single-use-user", "email": "single@example.com", "email_verified": True, "nonce": nonce}
+            barrier = threading.Barrier(2)
+
+            def verify(_credential):
+                barrier.wait(timeout=5)
+                return profile
+
+            def submit():
+                return self.request_test_server(
+                    db_path, "POST", "/api/auth/google",
+                    headers={"Content-Type": "application/json",
+                             "Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}"},
+                    body=json.dumps({"credential": "fake-token", "state": state}),
+                )[0]
+
+            with patch.object(server, "verify_google_credential", side_effect=verify):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    statuses = list(pool.map(lambda _: submit(), range(2)))
+            self.assertEqual(sorted(statuses), [200, 401])
+            with closing(server.connect(db_path)) as con:
+                self.assertEqual(con.execute("select count(*) from login_handoffs").fetchone()[0], 1)
+                self.assertEqual(con.execute("select count(*) from sessions").fetchone()[0], 0)
+
+    def test_simultaneous_handoffs_cannot_create_two_browser_sessions(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            user_a = self.create_google_user(db_path, "race-a", "a@example.com")
+            user_b = self.create_google_user(db_path, "race-b", "b@example.com")
+            codes = [server.create_login_handoff(
+                self.create_session(db_path, user_id), "/wanted", db_path,
+                browser_binding_hash=server.session_token_hash(self.login_binding),
+            ) for user_id in (user_a, user_b)]
+            barrier = threading.Barrier(2)
+
+            def complete(code):
+                barrier.wait(timeout=5)
+                return server.consume_login_handoff(code, db_path, browser_binding=self.login_binding)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(complete, codes))
+            self.assertEqual(sum(token is not None for token, _ in results), 1)
+            with closing(server.connect(db_path)) as con:
+                self.assertEqual(con.execute("select count(*) from sessions").fetchone()[0], 1)
+
+    def test_lost_cookie_response_waits_for_browser_claim_to_expire(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            user_id = self.create_google_user(db_path, "lost-response", "lost@example.com")
+
+            def handoff():
+                return server.create_login_handoff(
+                    self.create_session(db_path, user_id), "/wanted", db_path,
+                    browser_binding_hash=server.session_token_hash(self.login_binding),
+                )
+
+            first = handoff()
+            token, _ = server.consume_login_handoff(first, db_path, browser_binding=self.login_binding)
+            self.assertTrue(token)  # Simulate a response lost before Set-Cookie reaches the browser.
+            second = handoff()
+            status, headers, _ = self.request_test_server(
+                db_path, "GET", f"/api/auth/complete?code={second}",
+                headers={"Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}"},
+            )
+            self.assertEqual(status, 302)
+            self.assertEqual(parse_qs(urlparse(headers["Location"]).query)["auth_wait"], ["1"])
+            self.assertNotIn("Set-Cookie", headers)
+            with closing(server.connect(db_path)) as con:
+                con.execute("update login_auth_uses set expires_at = '2000-01-01T00:00:00+00:00' where kind = 'browser'")
+                con.commit()
+            third = handoff()
+            status, headers, _ = self.request_test_server(
+                db_path, "GET", f"/api/auth/complete?code={third}",
+                headers={"Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}"},
+            )
+            self.assertEqual(status, 200)
+            self.assertIn(server.SESSION_COOKIE_NAME, headers["Set-Cookie"])
+
+    def test_login_manual_link_keeps_safe_next_without_javascript(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            status, _, body = self.request_test_server(
+                db_path, "GET", "/login?next=%2Ftitle%3Fepisode%3D3",
+            )
+            self.assertEqual(status, 200)
+            self.assertIn(b'href="/api/auth/google/start?next=%2Ftitle%3Fepisode%3D3"', body)
+            self.assertIn(b"<noscript>", body)
+
+    def test_late_google_handoff_does_not_replace_an_existing_session(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            existing_id = self.create_google_user(db_path, "existing-user", "existing@example.com")
+            existing_token = self.create_session(db_path, existing_id)
+            other_id = self.create_google_user(db_path, "late-user", "late@example.com")
+            provisional = self.create_session(db_path, other_id)
+            code = server.create_login_handoff(
+                provisional, "/wanted", db_path, browser_binding_hash=server.session_token_hash(self.login_binding),
+            )
+            status, headers, _ = self.request_test_server(
+                db_path, "GET", f"/api/auth/complete?code={code}",
+                headers={"Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}; {server.SESSION_COOKIE_NAME}={existing_token}"},
+            )
+            self.assertEqual((status, headers["Location"]), (302, "/wanted"))
+            self.assertNotIn("Set-Cookie", headers)
+            self.assertEqual(server.get_session_user(existing_token, db_path)["id"], existing_id)
+            with closing(server.connect(db_path)) as con:
+                self.assertEqual(con.execute("select count(*) from sessions where user_id = ?", (other_id,)).fetchone()[0], 0)
+
     def test_google_redirect_post_sets_session_cookie_on_completion_page(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = f"{tmpdir}/animego.sqlite"
             shutil.copy(server.DEFAULT_DB, db_path)
+            state = server.sign_google_auth_state("/some-title", self.login_binding, flow="gis")
             body = urlencode(
                 {
                     "credential": "fake-token",
-                    "state": server.sign_google_auth_state("/some-title", self.login_binding),
+                    "state": state,
                 }
             )
             headers = {
                 "Content-Type": "application/x-www-form-urlencoded",
             }
             user_id = self.create_google_user(db_path, "handoff-redirect", "one@example.com")
-            provisional_token = self.create_session(db_path, user_id)
-            auth = {
-                "user": {"id": user_id, "email": "one@example.com", "name": "One", "picture_url": None},
-                "token": provisional_token,
-                "expires_at": "2030-01-01T00:00:00+00:00",
+            profile = {
+                "sub": "handoff-redirect", "email": "one@example.com", "email_verified": True,
+                "nonce": server.google_auth_state_payload(state)["nonce"],
             }
 
-            with patch.object(server, "authenticate_google_credential", return_value=auth) as authenticate:
+            with patch.object(server, "verify_google_credential", return_value=profile) as verify:
                 status, headers, _ = self.request_test_server(
                     db_path,
                     "POST",
@@ -2847,11 +3132,11 @@ assert.deepStrictEqual(rankedIds("zz"), []);
                     body=body,
                 )
 
-            self.assertEqual(status, 302)
+            self.assertEqual(status, 303)
             complete_location = headers["Location"]
             self.assertEqual(urlparse(complete_location).path, "/api/auth/complete")
             self.assertNotIn("Set-Cookie", headers)
-            authenticate.assert_called_once_with("fake-token", db_path)
+            verify.assert_called_once_with("fake-token")
 
             status, headers, response_body = self.request_test_server(
                 db_path,
@@ -2862,9 +3147,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
 
             self.assertEqual(status, 200)
             cookie_token = headers["Set-Cookie"].split("=", 1)[1].split(";", 1)[0]
-            self.assertNotEqual(cookie_token, provisional_token)
             self.assertEqual(server.get_session_user(cookie_token, db_path)["id"], user_id)
-            self.assertIsNone(server.get_session_user(provisional_token, db_path))
             csp = headers["Content-Security-Policy"]
             script_directive = next(
                 directive for directive in csp.split("; ") if directive.startswith("script-src ")
@@ -2898,23 +3181,22 @@ assert.deepStrictEqual(rankedIds("zz"), []);
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = f"{tmpdir}/animego.sqlite"
             shutil.copy(server.DEFAULT_DB, db_path)
+            state = server.sign_google_auth_state("/wanted", self.login_binding, flow="gis")
             body = json.dumps({
                 "credential": "fake-token",
-                "state": server.sign_google_auth_state("/wanted", self.login_binding),
+                "state": state,
             })
             headers = {
                 "Content-Type": "application/json",
                 "Cookie": f"{server.LOGIN_BROWSER_COOKIE_NAME}={self.login_binding}",
             }
             user_id = self.create_google_user(db_path, "handoff-json", "one@example.com")
-            provisional_token = self.create_session(db_path, user_id)
-            auth = {
-                "user": {"id": user_id, "email": "one@example.com", "name": "One", "picture_url": None},
-                "token": provisional_token,
-                "expires_at": "2030-01-01T00:00:00+00:00",
+            profile = {
+                "sub": "handoff-json", "email": "one@example.com", "email_verified": True,
+                "nonce": server.google_auth_state_payload(state)["nonce"],
             }
 
-            with patch.object(server, "authenticate_google_credential", return_value=auth) as authenticate:
+            with patch.object(server, "verify_google_credential", return_value=profile) as verify:
                 status, headers, response_body = self.request_test_server(
                     db_path,
                     "POST",
@@ -2928,7 +3210,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
             payload = json.loads(response_body)
             self.assertEqual(payload["user"]["email"], "one@example.com")
             self.assertEqual(urlparse(payload["complete_url"]).path, "/api/auth/complete")
-            authenticate.assert_called_once_with("fake-token", db_path)
+            verify.assert_called_once_with("fake-token")
 
             status, headers, response_body = self.request_test_server(
                 db_path,
@@ -2939,9 +3221,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
 
             self.assertEqual(status, 200)
             cookie_token = headers["Set-Cookie"].split("=", 1)[1].split(";", 1)[0]
-            self.assertNotEqual(cookie_token, provisional_token)
             self.assertEqual(server.get_session_user(cookie_token, db_path)["id"], user_id)
-            self.assertIsNone(server.get_session_user(provisional_token, db_path))
             self.assertIn(b"waitForSession", response_body)
             self.assertIn(b"/wanted", response_body)
             self.assertIn(b"auth_complete", response_body)
@@ -2962,6 +3242,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
             payload = json.loads(body)
             self.assertEqual(payload["client_id"], "client.apps.googleusercontent.com")
             self.assertTrue(payload["state"])
+            self.assertEqual(payload["nonce"], server.google_auth_state_payload(payload["state"])["nonce"])
             binding = headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
             self.assertIn("HttpOnly", headers["Set-Cookie"])
             self.assertIn("SameSite=Lax", headers["Set-Cookie"])
@@ -3104,7 +3385,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
                 body=body,
             )
 
-            self.assertEqual(status, 302)
+            self.assertEqual(status, 303)
             location = headers["Location"]
             self.assertEqual(urlparse(location).path, "/login")
             self.assertEqual(
@@ -3140,7 +3421,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
                     body=body,
                 )
 
-            self.assertEqual(status, 302)
+            self.assertEqual(status, 303)
             location = headers["Location"]
             self.assertEqual(urlparse(location).path, "/login")
             params = parse_qs(urlparse(location).query)
@@ -3351,7 +3632,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
         self.assertNotIn('href="/admin"', html)
         self.assertNotIn('id="admin-link"', html)
 
-    def test_login_uses_google_one_tap_and_button(self):
+    def test_login_has_google_button_fallback_and_session_recovery(self):
         html = Path(server.STATIC_DIR / "login.html").read_text(encoding="utf-8")
         js = Path(server.STATIC_DIR / "login.js").read_text(encoding="utf-8")
         reporter_js = Path(server.STATIC_DIR / "client_errors.js").read_text(encoding="utf-8")
@@ -3363,12 +3644,13 @@ assert.deepStrictEqual(rankedIds("zz"), []);
         )
         self.assertIn('id="one-tap-anchor"', html)
         self.assertIn('id="google-button"', html)
-        self.assertIn("google.accounts.id.prompt", js)
+        self.assertNotIn("google.accounts.id.prompt", js)
         self.assertIn("function authError()", js)
         self.assertIn('get("auth_error")', js)
         self.assertIn("api/auth/config?next=", js)
         self.assertIn("const recoveringSession = !redirectError && recoverExistingSession()", js)
-        self.assertIn("auto_select: !recoveringSession", js)
+        self.assertIn("auto_select: false", js)
+        self.assertIn("nonce: config.nonce", js)
         self.assertIn("itp_support: true", js)
         self.assertIn("callback: handleCredential", js)
         self.assertIn('fetch("/api/auth/google"', js)
@@ -3394,7 +3676,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
         self.assertIn("locale: GOOGLE_LOCALE", js)
         self.assertIn("click_listener: handleGoogleButtonClick", js)
         self.assertIn("state: config.state", js)
-        self.assertIn("if (!recoveringSession) maybeShowOneTap(google, Boolean(redirectError))", js)
+        self.assertIn("function enableGoogleFallback()", js)
         self.assertIn("renderUnavailableGoogleButton", js)
         self.assertIn("google-fallback-button", js)
         self.assertIn("Ошибка конфигурации деплоймента", js)

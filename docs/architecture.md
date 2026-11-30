@@ -60,11 +60,13 @@ The default database is `db/animego.sqlite`. Override it with:
 
 or with the `ANIMEGO_DB` environment variable for internal helper calls.
 
-Authentication uses Sign in with Google. The login page calls Google One Tap
-first and keeps the Google button as a fallback. Both paths use the popup
-callback ID-token flow, then POST the credential to the local server and finish
-through a top-level completion page that sets the session cookie. Google
-requires a public OAuth client ID:
+Authentication uses Sign in with Google. After checking for an existing
+session, the login page starts a direct OpenID Connect sign-in; on a recognized
+non-Safari iPhone browser it first offers Safari and an explicit choice to
+continue here. The Google Identity Services button remains a manual fallback.
+Both paths verify a browser-bound state and ID-token nonce before a one-time
+handoff and top-level session-cookie completion page. Google requires a public
+OAuth client ID:
 
 ```bash
 cp .env.example .env
@@ -186,7 +188,14 @@ Returns a simple health payload.
 
 `GET /api/auth/config`
 
-Returns the public Google client ID configuration for the login page.
+Returns the public Google client ID, browser-bound signed state and nonce for
+the manual Google Identity Services button.
+
+`GET /api/auth/google/start`
+
+Returns an existing user to the validated destination or starts the Google
+identity-only `id_token` flow with `response_mode=form_post`. The callback URI
+is restricted to the documented production and development origins.
 
 `GET /api/app-config`
 
@@ -214,22 +223,26 @@ signals.
 
 `POST /api/auth/google`
 
-Accepts a Google Identity Services ID token and the state from `/api/auth/config`
-in `{ "credential": "...", "state": "..." }`, with the cookie issued by that
-configuration request,
-verifies it server-side, upserts the local user, and returns a short-lived
-`complete_url`. New Google users start with empty favorites/progress state. The
-browser then opens that URL as a top-level page so the server can set the
+Accepts a Google Identity Services ID token and state from `/api/auth/config`
+as JSON, or the direct flow's `id_token` and state as a Google form POST. Both
+verify the token, its nonce and the signed state. A state can create only one
+handoff; the state claim, user update and handoff are one SQLite transaction.
+The callback returns a short-lived `/api/auth/complete` URL, bound to the
+originating browser. New Google users start with empty favorites/progress state.
+The browser opens the URL as a top-level page so the server can set the
 `HttpOnly` session cookie. The completion page waits until `/api/me` sees that
 cookie before returning to the app, with a timed top-level navigation fallback
 through `/login?...auth_complete=1` for browser cookie timing quirks. The login
-page continuously polls `/api/me` while it is open, uses a faster polling window
-after an auth completion handoff, and redirects automatically as soon as the
-session cookie becomes visible.
+page polls `/api/me` during recovery and rechecks on focus or visibility.
+Concurrent handoffs for the same browser cannot create competing sessions;
+an already authenticated session is preserved. If a competing completion
+arrives before the first cookie, the login page waits for it; after the
+short-lived browser claim expires it offers a new manual attempt.
 
 `POST /api/logout`
 
-Revokes the current session and clears the session cookie.
+Revokes the current session and clears both session and login-browser cookies.
+The UI stays on a manual login screen after an explicit logout.
 
 `POST /api/client-errors`
 
@@ -345,14 +358,12 @@ ZIP/folder temporarily for development. The setup UI is `/scanner-setup`.
 2. Scrapers normalize title, metadata, episodes, translations, and providers.
 3. Scrapers upsert rows into SQLite.
 4. `server.py` reads SQLite and emits JSON.
-5. `/login` loads Google Identity Services, shows One Tap when available, and
-   renders the Google button as a fallback. The login page receives the Google
-   ID token in a JavaScript callback and POSTs it to `/api/auth/google`, which
-   verifies the token and returns `/api/auth/complete`. The browser opens that
-   completion page, receives the local session cookie, waits until `/api/me`
-   accepts it when possible, then either opens the requested app route or falls
-   back through `/login?...auth_complete=1` so the login page can recover from
-   delayed cookie visibility without manual refresh.
+5. `/login` checks the session, shows Safari guidance when appropriate, or
+   starts Google sign-in. The direct Google form POST or manual GIS callback
+   delivers an ID token to `/api/auth/google`; the browser then opens the
+   browser-bound `/api/auth/complete` handoff. The completion page sets the
+   local cookie and waits for `/api/me`, with a bounded recovery path for
+   delayed cookie visibility.
 6. `static/app.js` loads `/api/me`, `/api/anime`, and
    `/api/continue-watching`, renders the active list, and fetches detail JSON when a
    title is selected. Recommendations remain lazy-loaded when the `Рекомендации` view

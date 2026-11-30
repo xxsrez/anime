@@ -91,6 +91,79 @@ select {
   margin-top: 22px;
 }
 
+.login-primary,
+.login-secondary {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.login-primary {
+  margin-top: 20px;
+  border-color: transparent;
+  background: var(--accent);
+  color: #1b1f23;
+}
+
+.login-primary[hidden] {
+  display: none;
+}
+
+.login-secondary {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.safari-guide h2 {
+  margin: 26px 0 8px;
+  font-size: 22px;
+}
+
+.safari-guide p,
+.safari-guide ol {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.safari-guide ol {
+  padding-left: 22px;
+}
+
+.safari-guide li + li {
+  margin-top: 8px;
+}
+
+.safari-note {
+  font-size: 13px;
+}
+
+.safari-link {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.login-alternative {
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.login-alternative summary {
+  cursor: pointer;
+}
+
 .google-fallback-button {
   width: min(360px, 100%);
   min-height: 44px;

@@ -70,8 +70,10 @@ routine testing. See `docs/instructions/Environment_Rules.md` and
 `docs/guides/deployment/railway-production.md` for the dev/prod split and
 release workflow.
 
-The local app requires Sign in with Google. The login page shows Google One Tap
-when available and keeps the Google button as a fallback. `server.py` loads a
+The local app requires Sign in with Google. Anonymous visitors normally go
+directly to Google; recognizable non-Safari iPhone browsers first get a Safari
+recommendation and can continue with Google in the current browser. A manual
+Google button remains available as a fallback. `server.py` loads a
 repo-local `.env` file by default, so set the public `GOOGLE_CLIENT_ID` there or
 export it before starting the server; optionally restrict access with
 `ANIME_AUTH_ALLOWED_EMAILS` or `ANIME_AUTH_ALLOWED_DOMAINS`.
@@ -80,8 +82,8 @@ Set `ANIME_ADMIN_EMAIL` to the single Google email that may open `/admin`; if
 Set a durable random `ANIME_GOOGLE_AUTH_STATE_SECRET` of at least 32 bytes in
 production so Google callbacks remain valid across restarts or replicas.
 The OAuth client must be a Google Cloud `Web application` client with the dev
-origin registered, for example `http://127.0.0.1:8765` and/or
-`http://localhost:8765`.
+origin and the matching `/api/auth/google` redirect URI registered, for example
+`http://127.0.0.1:8765/api/auth/google`.
 
 The local app stores favorites, watch progress, and the last selected episode per
 Google user in SQLite. `user_title_navigation_state` remembers which episode to

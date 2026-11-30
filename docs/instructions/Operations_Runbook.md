@@ -177,6 +177,7 @@ find static browser-extension/animego-scanner -name '*.js' -print0 | xargs -0 -n
 node static/animego_scan_ui.test.js
 node --test static/scanner_setup.test.js
 node --test static/frontend_runtime.test.js
+node --test static/login-entry.test.js
 npm test --prefix browser-extension/animego-scanner
 npx --yes --package typescript@5.9.3 tsc railway-functions/daily-sync.ts \
   --noEmit --target ES2022 --module ES2022 --lib ES2022,DOM --strict
@@ -242,6 +243,12 @@ The Google OAuth client must include this authorized JavaScript origin:
 ```text
 https://anime-srez.up.railway.app
 ```
+
+It must also allow the redirect URI
+`https://anime-srez.up.railway.app/api/auth/google`. Dev uses the same path on
+`http://127.0.0.1:8765` or `http://localhost:8765`. The direct sign-in flow
+uses an ID token with `response_mode=form_post` and does not require a client
+secret. The server only constructs callbacks for these documented origins.
 
 Do not paste raw `railway variable list --json` or `railway variable list --kv`
 output into reports; those commands expose values.
