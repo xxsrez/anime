@@ -5,9 +5,9 @@
   "short_title": "The Apothecary Diaries",
   "original_title": "薬屋のひとりごと",
   "summary": "Историческая детективная драма о наблюдательной аптекарше Маомао, которая распутывает медицинские и придворные загадки императорского дворца.",
-  "guide": "Начинайте с первого сезона и переходите ко второму и последующим сезонам по порядку. Короткие рекламные и итоговые выпуски можно пропустить.",
+  "guide": "Смотрите сезоны по порядку. События фильма происходят между вторым и третьим сезонами; его можно посмотреть после второго, когда он станет доступен. Короткие дополнительные выпуски необязательны.",
   "cover_url": "https://shikimori.io/uploads/poster/animes/54492/283fbef180e72bacfadc5a3d64ca4c2e.jpeg",
-  "updated_at": "2026-07-14",
+  "updated_at": "2026-12-01",
   "source": {
     "title": "Shikimori: карточки и граф связей релизов",
     "url": "https://shikimori.io/animes/54492",
@@ -135,19 +135,44 @@
       "subtitle": "Kusuriya no Hitorigoto 3rd Season",
       "summary": "Продолжение основной сюжетной линии франшизы.",
       "kind": "Сериал",
-      "status": "announced",
-      "release_date": "2026-10-01",
+      "status": "releasing",
+      "release_date": "2026-10-02",
       "release_year": 2026,
-      "release_label": "1 октября 2026",
+      "release_label": "2 октября 2026",
       "release_order": 5,
-      "watch_order": 5,
+      "watch_order": 6,
       "story_role": "main",
       "watch_note": "Часть одной из основных линий; место в маршруте указано в инструкции вверху карточки.",
-      "status_note": "Анонсировано; заявленная дата выхода — 1 октября 2026.",
-      "cover_url": "https://shikimori.io/uploads/poster/animes/61987/5290e1b9c9f939e5547f5b2aa52f3e51.jpeg",
+      "status_note": "Выходит с 2 октября 2026 года; вторая часть запланирована на апрель 2027 года.",
+      "cover_url": "https://shikimori.io/uploads/poster/animes/61987/813757121555133713fbaa89035d67a1.jpeg",
       "match": {
         "shikimori": [
           61987
+        ],
+        "sources": [],
+        "anidb": []
+      }
+    },
+    {
+      "key": "shikimori-62844",
+      "title": "Монолог фармацевта: Сокровище покойной наложницы",
+      "subtitle": "Kusuriya no Hitorigoto Movie: Bouhi no Hihou",
+      "summary": "Маомао и Жэньши отправляются на юг, чтобы вернуть на родину тело наложницы и раскрыть связанную с ним тайну.",
+      "kind": "Фильм",
+      "status": "announced",
+      "release_date": "2026-12-11",
+      "release_year": 2026,
+      "release_label": "11 декабря 2026",
+      "release_order": 6,
+      "watch_order": 5,
+      "story_role": "optional",
+      "watch_note": "Самостоятельная история между вторым и третьим сезонами; можно смотреть после второго сезона.",
+      "status_note": "Премьера в кинотеатрах Японии запланирована на 11 декабря 2026 года.",
+      "cover_url": "https://shikimori.io/uploads/poster/animes/62844/e52c70b865afc00e6e3e4524a5be2795.jpeg",
+      "official_url": "https://kusuriyanohitorigoto.jp/news/2520/",
+      "match": {
+        "shikimori": [
+          62844
         ],
         "sources": [],
         "anidb": []
@@ -160,14 +185,13 @@
       "summary": "Продолжение основной сюжетной линии франшизы.",
       "kind": "Сериал",
       "status": "announced",
-      "release_date": "2027-04-01",
       "release_year": 2027,
-      "release_label": "1 апреля 2027",
-      "release_order": 6,
-      "watch_order": 6,
+      "release_label": "апрель 2027",
+      "release_order": 7,
+      "watch_order": 7,
       "story_role": "main",
       "watch_note": "Часть одной из основных линий; место в маршруте указано в инструкции вверху карточки.",
-      "status_note": "Анонсировано; заявленная дата выхода — 1 апреля 2027.",
+      "status_note": "Вторая часть третьего сезона запланирована на апрель 2027 года; точная дата не объявлена.",
       "cover_url": "https://shikimori.io/uploads/poster/animes/62841/f9d40ec4b74d9d18b42b9717eada34fc.jpeg",
       "match": {
         "shikimori": [
@@ -178,6 +202,16 @@
       }
     }
   ],
-  "announcements": [],
+  "announcements": [
+    {
+      "title": "Анонсирован фильм «Сокровище покойной наложницы»",
+      "summary": "Первый полнометражный фильм франшизы расскажет новую историю. Премьера в Японии запланирована на 11 декабря 2026 года.",
+      "published_at": "2026-07-03",
+      "date": "2026-07-03",
+      "url": "https://kusuriyanohitorigoto.jp/news/2520/",
+      "source_title": "Официальный сайт аниме",
+      "official": true
+    }
+  ],
   "official_url": null
 }

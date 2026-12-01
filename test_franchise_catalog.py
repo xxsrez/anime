@@ -216,7 +216,6 @@ class FranchiseCatalogTest(unittest.TestCase):
             self.assertTrue(definition.get("source", {}).get("url"))
             for entry in definition["entries"]:
                 self.assertEqual(len(entry["match"]["shikimori"]), 1)
-                self.assertEqual(entry["watch_order"], entry["release_order"])
                 self.assertTrue(entry.get("summary"))
                 self.assertTrue(entry.get("watch_note"))
 
@@ -294,6 +293,10 @@ class FranchiseCatalogTest(unittest.TestCase):
         self.assertEqual(
             [entry["match"]["shikimori"][0] for entry in definition["entries"]],
             [10, 11],
+        )
+        self.assertEqual(
+            [entry["watch_order"] for entry in definition["entries"]],
+            [entry["release_order"] for entry in definition["entries"]],
         )
 
     def test_generator_rejects_graph_sequel_owned_by_another_franchise(self):
@@ -450,7 +453,7 @@ class FranchiseCatalogTest(unittest.TestCase):
 
     def test_explicit_provider_id_connects_both_directions_without_aliases(self):
         con = server.connect(self.db_path)
-        self.add_title(con, 20024452, 'yummyanime', 'yummyani:24452', 'Монолог фармацевта 3', 'Онгоинг')
+        self.add_title(con, 20024452, 'yummyanime', 'yummyani:24452', 'Монолог фармацевта 3', 'Вышел')
         con.execute("update anime set subtitle='Kusuriya no Hitorigoto 3rd Season', year='2026' where id=20024452")
         con.execute("insert into anime_fields values (20024452, 'Shikimori ID', '61987')")
         con.commit()
@@ -461,8 +464,42 @@ class FranchiseCatalogTest(unittest.TestCase):
         franchise = server.get_franchise_detail('apothecary-diaries', self.db_path)
         entry = next(e for e in franchise['entries'] if e['id'] == 'shikimori-61987')
         self.assertEqual(entry['catalog_item']['id'], 20024452)
-        self.assertEqual(entry['status'], 'releasing')
+        self.assertEqual(entry['status'], 'finished')
         self.assertNotIn('status_note', entry)
+
+    def test_apothecary_film_orders_announcement_and_future_catalog_match(self):
+        franchise = server.get_franchise_detail('apothecary-diaries', self.db_path)
+        film_id = 'shikimori-62844'
+        entry = next(item for item in franchise['entries'] if item['id'] == film_id)
+        self.assertEqual(entry['availability'], 'not_in_catalog')
+        self.assertEqual(entry['kind'], 'Фильм')
+        self.assertEqual(entry['release_date'], '2026-12-11')
+        self.assertLess(franchise['orders']['release'].index('shikimori-61987'),
+                        franchise['orders']['release'].index(film_id))
+        self.assertLess(franchise['orders']['watch'].index('shikimori-58514'),
+                        franchise['orders']['watch'].index(film_id))
+        self.assertLess(franchise['orders']['watch'].index(film_id),
+                        franchise['orders']['watch'].index('shikimori-61987'))
+        self.assertTrue(any(item['url'] == 'https://kusuriyanohitorigoto.jp/news/2520/'
+                            for item in franchise['announcements']))
+
+        con = server.connect(self.db_path)
+        self.add_title(con, 20062844, 'yummyanime', 'fixture:62844', 'Монолог фармацевта: фильм', 'Вышел')
+        con.execute(
+            "update anime set kind='Фильм', year='2026', "
+            "subtitle='Kusuriya no Hitorigoto Movie: Bouhi no Hihou' where id=20062844"
+        )
+        con.execute("insert into anime_fields values (20062844, 'Shikimori ID', '62844')")
+        con.commit()
+        con.close()
+        server.invalidate_catalog_cache(self.db_path)
+        detail = server.get_anime_detail(20062844, self.db_path)
+        self.assertEqual(detail['franchise']['slug'], 'apothecary-diaries')
+        self.assertEqual(detail['franchise']['current_entry_id'], film_id)
+        franchise = server.get_franchise_detail('apothecary-diaries', self.db_path)
+        entry = next(item for item in franchise['entries'] if item['id'] == film_id)
+        self.assertEqual(entry['catalog_item']['id'], 20062844)
+        self.assertEqual(entry['status'], 'finished')
 
     def test_ratings_and_other_namespaces_do_not_become_shikimori_ids(self):
         con = server.connect(self.db_path)

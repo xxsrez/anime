@@ -292,8 +292,11 @@ unrelated brands.
 
 Generated entries keep release order as the safe default because one tag may
 contain several continuities; the manifest's editorial guide owns
-branch-specific viewing advice. Hand-authored cards may still define a
-separate recommended order. Editorial history uses a short `history.text` and
+branch-specific viewing advice. Definitions may subsequently be edited to
+provide a separate recommended order when it is supported by sources. The
+generator rewrites the whole definition, so review and restore editorial
+corrections, official announcements, and viewing orders after regeneration.
+Editorial history uses a short `history.text` and
 one to three HTTPS references in `history.sources`; it is never synthesized
 from Shikimori release metadata. `scripts/check_franchise_data.py` reports
 history coverage separately from release coverage. Regenerate all cards or one
