@@ -274,6 +274,40 @@ test("supported Kodik episodes and explicitly numbered serials use the local nat
   assert.deepEqual(replaced.pop(), [movie.embed_url, false], "original mode remains available for films");
 });
 
+test("Atomics uses the verified local player and retains an original-player fallback", () => {
+  const frames = [], modes = [], sessions = [];
+  const state = { detail: { id: 5 }, playerContext: null, atomicsPlayerMode: "adfree", kodikPlayerMode: "adfree" };
+  const context = vm.createContext({
+    URL, state, frontendRuntime: runtime, playerHosts: ["api.atomics.ws"],
+    window: { location: { origin: "https://catalog.test" } },
+    document: { createElement: () => ({ canPlayType: () => "maybe" }) },
+    el: { wrap: { classList: { remove() {} } }, player: { getAttribute: () => null }, kodikPlayerMode: {} },
+    ensureWatchSession: (...args) => sessions.push(args), clearWatchSession() {}, renderEpisodes() {},
+    updatePlayerDisplay() {}, cancelPictureInPictureRequest() {}, setPlayerActionState() {},
+    clearPlayer() { assert.fail("valid player should not be cleared"); }, reportClientError() {},
+    replacePlayerFrame: (url, options) => frames.push([url, options.nativeKodik]),
+    playerMessageProvider: () => "nextembed", savePlayerMode: (...args) => modes.push(args),
+  });
+  vm.runInContext([
+    block("function kodikNativeConfig(", "function updatePlayerDisplay("),
+    block("function setKodikPlayerMode(", "function clearPlayer("),
+  ].join("\n"), context);
+  const source = { id: 12, provider_id: "kinogoo-atomics", embed_host: "api.atomics.ws",
+    embed_url: "https://api.atomics.ws/embed/kp/77?season=1&episode=2" };
+  const episode = { id: 5, number: "2" };
+  context.setPlayer(source, episode);
+  assert.deepEqual(frames.at(-1), ["https://catalog.test/player/atomics/12", true]);
+  assert.equal(state.playerContext.messageProvider, "kodik");
+  assert.equal(sessions.length, 0, "the page must first confirm the actual episode");
+  context.setKodikPlayerMode("original");
+  assert.deepEqual(frames.at(-1), [source.embed_url, false]);
+  context.setKodikPlayerMode("adfree");
+  assert.deepEqual(frames.at(-1), ["https://catalog.test/player/atomics/12", true]);
+  assert.deepEqual(modes, [["atomics", "original"], ["atomics", "adfree"]]);
+  assert.equal(context.atomicsNativeConfig(source, source.embed_url, { ...episode, number: "3" }), null);
+  assert.equal(context.atomicsNativeConfig({ ...source, provider_id: "other" }, source.embed_url, episode), null);
+});
+
 test("Kodik player mode changes the frame and starts a fresh watch session", () => {
   const frames = [];
   const savedModes = [];

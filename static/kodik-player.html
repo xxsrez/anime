@@ -6,6 +6,7 @@
   <title>Видеоплеер</title>
   <link rel="stylesheet" href="/static/kodik-player.css">
   <script src="/static/vendor/hls.light.min.js" defer></script>
+  <script src="/static/atomics-resolver.js" defer></script>
   <script src="/static/kodik-player.js" defer></script>
 </head>
 <body>
@@ -31,6 +32,7 @@
         <div class="settings-heading"><strong>Настройки видео</strong><button id="settings-close" type="button" aria-label="Закрыть настройки">×</button></div>
         <label id="translation-label" class="setting-row" for="translation" hidden><span>Озвучка</span><select id="translation" aria-label="Озвучка" hidden disabled></select></label>
         <label class="setting-row" for="quality"><span>Качество</span><select id="quality" disabled aria-label="Качество видео"></select></label>
+        <button id="sound-toggle" class="setting-action" type="button" aria-pressed="false" hidden>Выключить звук</button>
         <button id="pip" class="setting-action" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="15" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/></svg><span id="pip-label">Картинка в картинке</span></button>
       </div>
     </details>

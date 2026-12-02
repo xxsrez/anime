@@ -5,7 +5,8 @@ const { test } = require("node:test");
 
 const source = fs.readFileSync(`${__dirname}/kodik-player.js`, "utf8");
 
-function setup(payload, { serial = null, movie = null, sourceId = "123", preferences = new Map(), hlsSupport = false, nativeSupport = true } = {}) {
+function setup(payload, { serial = null, movie = null, sourceId = "123", preferences = new Map(), hlsSupport = false,
+  nativeSupport = true, provider = "kodik", resolver = null } = {}) {
   const sent = [];
   const requested = [];
   const players = [];
@@ -31,7 +32,7 @@ function setup(payload, { serial = null, movie = null, sourceId = "123", prefere
     focus() { this.focused = true; document.activeElement = this; }
     setAttribute(name, value) { this.attributes[name] = value; }
   }
-  const elements = Object.fromEntries(["player", "quality", "translation", "translation-label", "resume", "skip-intro", "pip", "pip-label", "player-settings", "settings-toggle", "settings-close", "settings-quality", "message", "feedback-close", "retry", "original"].map(
+  const elements = Object.fromEntries(["player", "quality", "translation", "translation-label", "resume", "skip-intro", "pip", "pip-label", "player-settings", "settings-toggle", "settings-close", "settings-quality", "sound-toggle", "message", "feedback-close", "retry", "original"].map(
     id => [id, new Element()],
   ));
   elements["skip-intro"].hidden = true;
@@ -57,6 +58,7 @@ function setup(payload, { serial = null, movie = null, sourceId = "123", prefere
     setTimeout: callback => { scheduled = callback; return 1; },
     clearTimeout: () => { scheduled = null; },
   };
+  if (resolver) window.AnimeAtomicsResolver = resolver;
   if (hlsSupport) {
     window.Hls = class {
       static Events = { ERROR: "error" };
@@ -80,7 +82,7 @@ function setup(payload, { serial = null, movie = null, sourceId = "123", prefere
   };
   const context = vm.createContext({
     document, window, URL, URLSearchParams,
-    location: { pathname: `/player/kodik/${sourceId}`, origin: "https://catalog.test", search: serial ? `?serial=${serial}` : movie ? `?movie=${movie}` : "" },
+    location: { pathname: `/player/${provider}/${sourceId}`, origin: "https://catalog.test", search: serial ? `?serial=${serial}` : movie ? `?movie=${movie}` : "" },
     localStorage: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
     fetch: async url => {
       requested.push(url);
@@ -92,6 +94,44 @@ function setup(payload, { serial = null, movie = null, sourceId = "123", prefere
   vm.runInContext(source, context);
   return { video, elements, sent, requested, players, document, documentListeners, windowListeners, parent, parentListeners, window, runTimer: () => scheduled?.() };
 }
+
+test("Atomics confirms the episode only after the viewer-region stream is validated", async () => {
+  let finish;
+  const resolved = new Promise(resolve => { finish = resolve; });
+  const stream = "https://cdn.interkh.com/fixture/master.m3u8";
+  const player = setup({ episode: "2", season: 1, playlist_episode_id: 42, resume_position: 90 }, {
+    provider: "atomics", hlsSupport: true,
+    resolver: { resolve: () => resolved, validStream: value => value === stream },
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(player.requested, ["/api/atomics-stream/123"]);
+  assert.equal(player.sent.some(([message]) => message.key === "anime_catalog_atomics_ready"), false);
+  finish(stream);
+  await new Promise(setImmediate);
+  assert.equal(player.players[0].url, stream);
+  const ready = player.sent.find(([message]) => message.key === "anime_catalog_atomics_ready")[0];
+  assert.equal(ready.value.episode, 2);
+  assert.equal(ready.value.season, 1);
+  assert.equal(player.elements.resume.hidden, false);
+  player.elements["sound-toggle"].dispatch("click");
+  assert.equal(player.video.muted, true);
+  assert.equal(player.elements["sound-toggle"].textContent, "Включить звук");
+  player.elements["sound-toggle"].dispatch("click");
+  assert.equal(player.video.muted, false);
+  await player.video.play();
+  assert.equal(player.sent.some(([message]) => message.key === "kodik_player_play"), true);
+});
+
+test("an unavailable Atomics stream offers the original player without confirming playback", async () => {
+  const player = setup({ episode: "2", season: 1, playlist_episode_id: 42 }, {
+    provider: "atomics", resolver: { resolve: async () => { throw new Error("unavailable"); } },
+  });
+  await new Promise(setImmediate);
+  assert.equal(player.elements.original.hidden, false);
+  assert.equal(player.sent.some(([message]) => message.key === "anime_catalog_atomics_ready"), false);
+  player.elements.original.dispatch("click");
+  assert.equal(player.sent.some(([message]) => message.key === "anime_catalog_kodik_original"), true);
+});
 
 function keyEvent(key, extra = {}) {
   return { key, target: {}, prevented: false, stopped: false,

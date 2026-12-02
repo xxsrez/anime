@@ -28,6 +28,28 @@ const confirmedAtomic = atomicCtx.ensureWatchSession(atomicSource, atomicEpisode
 assert.equal(confirmedAtomic.episodeId, 5);
 assert.equal(atomicCtx.ensureWatchSession(atomicSource, atomicEpisode), confirmedAtomic,
   "a normal rerender preserves a confirmed session");
+
+const localFrame = {}, readyCalls = [];
+const nativeState = { detail: { id: 55 }, playerContext: {
+  nativeAtomics: true, loaded: false, playerOrigin: "https://catalog.test",
+  source: atomicSource, episode: atomicEpisode,
+} };
+const nativeCtx = vm.createContext({
+  state: nativeState, el: { player: { contentWindow: localFrame } },
+  ensureWatchSession: (...args) => readyCalls.push(args), renderEpisodes() {},
+});
+vm.runInContext([
+  block("function playerMessageMatchesContext(", "function nextembedEpisodeTarget("),
+  block("function handlePlayerMessage(", "function handlePlayerEngaged("),
+].join("\n"), nativeCtx);
+const ready = value => ({ data: { key: "anime_catalog_atomics_ready", value },
+  source: localFrame, origin: "https://catalog.test" });
+nativeCtx.handlePlayerMessage({ ...ready({ season: 1, episode: 5 }), origin: "https://evil.test" });
+nativeCtx.handlePlayerMessage(ready({ season: 1, episode: 4 }));
+assert.equal(readyCalls.length, 0, "foreign and mismatched confirmations cannot start history");
+nativeCtx.handlePlayerMessage(ready({ season: 1, episode: 5 }));
+assert.equal(readyCalls.length, 1);
+assert.equal(readyCalls[0][2].metadata.player_episode, 5);
 assert.equal(runtime.playerMessageProvider({embed_host: "api.nextembed.ws.evil.test"}), null);
 for (const time of [null, true, "61", -1, Infinity]) {
   assert.equal(runtime.normalizePlayerMessage({event: "viewProgress", time, duration: 2586}), null);

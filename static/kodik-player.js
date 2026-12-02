@@ -14,16 +14,27 @@
   const settingsToggle = document.getElementById("settings-toggle");
   const settingsClose = document.getElementById("settings-close");
   const settingsQuality = document.getElementById("settings-quality");
+  const soundToggle = document.getElementById("sound-toggle");
   const message = document.getElementById("message");
   const feedbackClose = document.getElementById("feedback-close");
   const retry = document.getElementById("retry");
   const original = document.getElementById("original");
-  const id = location.pathname.match(/^\/player\/kodik\/([1-9]\d{0,18})$/)?.[1];
+  const playerPath = location.pathname.match(/^\/player\/(kodik|atomics)\/([1-9]\d{0,18})$/);
+  const provider = playerPath?.[1];
+  const id = playerPath?.[2];
   const playerParams = new URLSearchParams(location.search || "");
   const serial = playerParams.get("serial");
   const movie = playerParams.get("movie");
   const preferenceKey = /^[1-9]\d{0,19}$/.test(serial || "") ? `kodik-translation-${serial}`
     : id && movie === id ? `kodik-movie-translation-${id}` : null;
+  if (provider === "atomics") {
+    soundToggle.hidden = false;
+    soundToggle.addEventListener("click", () => {
+      video.muted = !video.muted;
+      soundToggle.textContent = video.muted ? "Включить звук" : "Выключить звук";
+      soundToggle.setAttribute("aria-pressed", String(video.muted));
+    });
+  }
   let streams = {};
   let requestId = 0;
   let mediaGeneration = 0;
@@ -40,7 +51,7 @@
   let pipMessageTimer = null;
 
   function updateQualityDisplay(value) {
-    const text = value ? `${value}p` : "";
+    const text = value === "auto" ? "Авто" : value ? `${value}p` : "";
     settingsQuality.textContent = text;
     settingsToggle.setAttribute("aria-label", text ? `Настройки видео, ${text}` : "Настройки видео");
   }
@@ -99,6 +110,7 @@
   feedbackClose.addEventListener("click", dismissError);
 
   function validStream(value) {
+    if (provider === "atomics") return Boolean(window.AnimeAtomicsResolver?.validStream(value));
     try {
       const url = new URL(value);
       const host = url.hostname;
@@ -219,7 +231,7 @@
       return;
     }
     try {
-      const request = value => fetch(`/api/kodik-stream/${id}${value ? `?translation=${encodeURIComponent(value)}` : ""}`,
+      const request = value => fetch(`/api/${provider}-stream/${id}${value ? `?translation=${encodeURIComponent(value)}` : ""}`,
         { credentials: "same-origin" });
       let response = await request(requestedTranslation);
       if (currentRequest !== requestId) return;
@@ -229,13 +241,20 @@
         translationUnavailable = response.ok;
       }
       if (!response.ok) throw new Error(response.status === 409 ? "translation" : "unavailable");
-      const payload = await response.json();
+      let payload = await response.json();
       if (currentRequest !== requestId) return;
+      if (provider === "atomics") {
+        const stream = await window.AnimeAtomicsResolver.resolve(payload);
+        if (currentRequest !== requestId) return;
+        post("anime_catalog_atomics_ready", { season: payload.season, episode: Number(payload.episode) });
+        payload = { ...payload, streams: { auto: stream }, translations: [], translation_id: null };
+      }
       const translations = Array.isArray(payload.translations) ? payload.translations.filter(item => (
         item && /^[1-9]\d{0,9}$/.test(item.id) && typeof item.title === "string" && item.title.length <= 160
       )) : [];
       const nextStreams = Object.fromEntries(Object.entries(payload.streams || {}).filter(
-        ([key, value]) => /^\d{3,4}$/.test(key) && validStream(value),
+        ([key, value]) => (/^\d{3,4}$/.test(key) || (provider === "atomics" && key === "auto"))
+          && validStream(value),
       ));
       const values = Object.keys(nextStreams).sort((a, b) => Number(a) - Number(b));
       if (!values.length || (requestedTranslation && !translationUnavailable
@@ -264,7 +283,7 @@
       quality.replaceChildren(...values.map(value => {
         const option = document.createElement("option");
         option.value = value;
-        option.textContent = `${value}p`;
+        option.textContent = value === "auto" ? "Авто" : `${value}p`;
         return option;
       }));
       const defaultQuality = values.includes(recoveryQuality)

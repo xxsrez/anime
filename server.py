@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import animego_scans
+import atomics_stream
 import content_updates
 import franchise_catalog
 import kodik_stream
@@ -201,6 +202,19 @@ KODIK_PLAYER_CSP = "; ".join((
     "style-src 'self'",
     "connect-src 'self' https://solodcdn.com https://*.solodcdn.com",
     "media-src blob: https://solodcdn.com https://*.solodcdn.com",
+    "worker-src blob:",
+))
+ATOMICS_PLAYER_CSP = "; ".join((
+    "default-src 'none'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "frame-ancestors 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "connect-src 'self' https://api.atomics.ws https://interkh.com https://*.interkh.com",
+    "media-src blob: https://interkh.com https://*.interkh.com",
     "worker-src blob:",
 ))
 EXTERNAL_RATING_INDEX_NAME = "idx_anime_fields_external_rating"
@@ -8122,13 +8136,13 @@ class AnimeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_kodik_player_page(self):
+    def send_kodik_player_page(self, *, atomics=False):
         body = (STATIC_DIR / "kodik-player.html").read_bytes()
         self._last_response_bytes = len(body)
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", KODIK_PLAYER_CSP)
+        self.send_header("Content-Security-Policy", ATOMICS_PLAYER_CSP if atomics else KODIK_PLAYER_CSP)
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
@@ -8793,12 +8807,52 @@ class AnimeHandler(BaseHTTPRequestHandler):
             self.send_binary(data, content_type)
             return
 
-        native_player_match = re.fullmatch(r"/player/kodik/([1-9]\d{0,18})", path)
+        native_player_match = re.fullmatch(r"/player/(kodik|atomics)/([1-9]\d{0,18})", path)
         if native_player_match:
             if not user:
                 self.redirect_to_login()
                 return
-            self.send_kodik_player_page()
+            self.send_kodik_player_page(atomics=native_player_match.group(1) == "atomics")
+            return
+
+        atomics_match = re.fullmatch(r"/api/atomics-stream/([1-9]\d{0,18})", path)
+        if atomics_match:
+            source_id = int(atomics_match.group(1))
+            if source_id > 2**63 - 1 or parsed.query:
+                self.send_json({"error": "not found"}, 404)
+                return
+            con = connect(self.server.db_path)
+            try:
+                source = con.execute(
+                    """select v.embed_url, v.embed_host, v.provider_id,
+                              e.number as episode_number, e.id as episode_id,
+                              a.id as anime_id, a.source as anime_source,
+                              a.source_id as anime_source_id, a.url as anime_url
+                       from video_sources v
+                       join episodes e on e.id = v.episode_id and e.anime_id = v.anime_id
+                       join anime a on a.id = e.anime_id
+                       where v.id = ?""",
+                    (source_id,),
+                ).fetchone()
+                last_event = con.execute(
+                    """select metadata_json from user_watch_events
+                       where user_id = ? and video_source_id = ?
+                         and json_type(metadata_json, '$.playback_position_seconds') = 'integer'
+                       order by event_at desc, id desc limit 1""",
+                    (user["id"], source_id),
+                ).fetchone()
+            finally:
+                con.close()
+            descriptor = atomics_stream.source_descriptor(source)
+            if not descriptor:
+                self.send_json({"error": "not found"}, 404)
+                return
+            position = None
+            if last_event:
+                value = json.loads(last_event["metadata_json"]).get("playback_position_seconds")
+                if type(value) is int and 0 <= value <= 86400:
+                    position = value
+            self.send_json({**descriptor, "resume_position": position})
             return
 
         native_stream_match = re.fullmatch(r"/api/kodik-stream/([1-9]\d{0,18})", path)

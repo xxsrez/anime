@@ -39,6 +39,7 @@ const PLAYER_IFRAME_ALLOW = "autoplay; fullscreen; picture-in-picture; encrypted
 const PLAYER_IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-presentation allow-popups";
 const PLAYER_MODE_STORAGE_KEYS = Object.freeze({
   kodik: "anime-kodik-player-mode",
+  atomics: "anime-atomics-player-mode",
 });
 let playerHosts = [];
 const WATCH_ENDPOINT = "/api/watch-events";
@@ -88,7 +89,7 @@ function playerModeStorageKey(playerId) {
 function loadPlayerMode(playerId) {
   const key = playerModeStorageKey(playerId);
   if (!key) return "original";
-  const defaultMode = playerId === "kodik" ? "adfree" : "original";
+  const defaultMode = ["kodik", "atomics"].includes(playerId) ? "adfree" : "original";
   try {
     const savedMode = window.localStorage.getItem(key);
     return ["adfree", "original"].includes(savedMode) ? savedMode : defaultMode;
@@ -181,6 +182,7 @@ const state = {
   watchFullscreenActive: false,
   playerContext: null,
   kodikPlayerMode: loadPlayerMode("kodik"),
+  atomicsPlayerMode: loadPlayerMode("atomics"),
   animeGoScannerReady: false,
   animeGoScannerVersion: null,
   animeGoScannerUpstreamReady: false,
@@ -3600,8 +3602,12 @@ function renderEpisodes(detail) {
 
   const currentIndex = Math.max(0, selectedEpisodeIndex(episodes));
   const current = episodes[currentIndex];
-  const playerSelectsEpisode = selectedSourceForEpisode()?.embed_host === "api.atomics.ws";
-  const playerEpisodeConfirmed = playerSelectsEpisode
+  const selectedSource = selectedSourceForEpisode();
+  const nativeAtomics = Boolean(state.playerContext?.nativeAtomics
+    && String(state.playerContext.source?.id) === String(selectedSource?.id)
+    && String(state.playerContext.episode?.id) === String(current.id));
+  const playerSelectsEpisode = selectedSource?.embed_host === "api.atomics.ws" && !nativeAtomics;
+  const playerEpisodeConfirmed = selectedSource?.embed_host === "api.atomics.ws"
     && state.watchSession?.embedHost === "api.atomics.ws"
     && String(state.watchSession?.episodeId) === String(current.id);
   const prevEpisode = adjacentAvailableEpisode(episodes, currentIndex, -1);
@@ -3657,7 +3663,7 @@ function renderEpisodes(detail) {
 
   complete.textContent = current.completed ? "Серия уже просмотрена" : "Уже посмотрел эту серию…";
   complete.disabled = Boolean(current.completed) || manualCompletionBusy
-    || (playerSelectsEpisode && !playerEpisodeConfirmed);
+    || ((playerSelectsEpisode || nativeAtomics) && !playerEpisodeConfirmed);
   complete.onclick = () => {
     document.getElementById("player-actions-menu").open = false;
     openManualCompletion(detail, current);
@@ -3914,6 +3920,28 @@ function kodikNativeConfig(source, playerUrl, episode) {
   return { serialId: serialMatch ? serialMatch[1] : null, movie };
 }
 
+function atomicsNativeConfig(source, playerUrl, episode) {
+  if (source?.embed_host !== "api.atomics.ws" || source?.provider_id !== "kinogoo-atomics"
+      || !/^[1-9]\d{0,18}$/.test(String(source?.id || ""))
+      || !/^https:\/\/api\.atomics\.ws\//.test(playerUrl || "")) return null;
+  try {
+    const url = new URL(playerUrl);
+    const number = String(episode?.number ?? "");
+    const keys = [...url.searchParams.keys()];
+    const hasNativeHls = Boolean(document.createElement("video").canPlayType("application/vnd.apple.mpegurl"));
+    const hasMediaSource = [window.MediaSource, window.ManagedMediaSource].some(mediaSource => (
+      typeof mediaSource?.isTypeSupported === "function"
+      && mediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"')
+    ));
+    if (!(hasNativeHls || hasMediaSource) || url.origin !== "https://api.atomics.ws"
+        || url.username || url.password || url.hash || !/^\/embed\/kp\/[1-9]\d{0,14}$/.test(url.pathname)
+        || !/^[1-9]\d{0,3}$/.test(number) || keys.length !== 2
+        || url.searchParams.getAll("season").length !== 1 || url.searchParams.get("season") !== "1"
+        || url.searchParams.getAll("episode").length !== 1 || url.searchParams.get("episode") !== number) return null;
+    return { season: 1 };
+  } catch { return null; }
+}
+
 function setPlayer(source, episode, { forceKodikMode = false } = {}) {
   const playerUrl = frontendRuntime.safeHttpsUrl(source?.embed_url, playerHosts);
   let playerHost = "";
@@ -3936,6 +3964,7 @@ function setPlayer(source, episode, { forceKodikMode = false } = {}) {
     return;
   }
   const nativeConfig = kodikNativeConfig(source, playerUrl, episode);
+  const atomicsConfig = atomicsNativeConfig(source, playerUrl, episode);
   const sameSourceAndEpisode = Boolean(
     state.playerContext
     && String(state.playerContext.source?.id) === String(source.id)
@@ -3944,10 +3973,17 @@ function setPlayer(source, episode, { forceKodikMode = false } = {}) {
   const nativeKodik = sameSourceAndEpisode && !forceKodikMode
     ? state.playerContext.nativeKodik
     : Boolean(nativeConfig && state.kodikPlayerMode === "adfree");
-  if (sameSourceAndEpisode && state.playerContext.nativeKodik !== nativeKodik) clearWatchSession();
-  ensureWatchSession(source, episode);
+  const nativeAtomics = sameSourceAndEpisode && !forceKodikMode
+    ? Boolean(state.playerContext.nativeAtomics)
+    : Boolean(atomicsConfig && state.atomicsPlayerMode === "adfree");
+  if (sameSourceAndEpisode && (state.playerContext.nativeKodik !== nativeKodik
+      || Boolean(state.playerContext.nativeAtomics) !== nativeAtomics)) clearWatchSession();
+  if (nativeAtomics) {
+    if (!sameSourceAndEpisode || !state.playerContext.nativeAtomics) clearWatchSession();
+  } else ensureWatchSession(source, episode);
   el.wrap.classList.remove("empty");
-  const contextMatches = sameSourceAndEpisode && state.playerContext.nativeKodik === nativeKodik;
+  const contextMatches = sameSourceAndEpisode && state.playerContext.nativeKodik === nativeKodik
+    && Boolean(state.playerContext.nativeAtomics) === nativeAtomics;
   if (contextMatches) {
     updatePlayerDisplay(source, episode);
     return;
@@ -3955,33 +3991,46 @@ function setPlayer(source, episode, { forceKodikMode = false } = {}) {
   const sourceId = String(source.id || "");
   const preferenceQuery = nativeKodik && nativeConfig.serialId ? `?serial=${nativeConfig.serialId}`
     : nativeKodik && nativeConfig.movie ? `?movie=${sourceId}` : "";
-  const frameUrl = nativeKodik
+  const frameUrl = nativeAtomics
+    ? new URL(`/player/atomics/${sourceId}`, window.location.origin).href
+    : nativeKodik
     ? new URL(`/player/kodik/${sourceId}${preferenceQuery}`, window.location.origin).href
     : playerUrl;
   const navigatesPlayer = el.player.getAttribute("src") !== frameUrl;
   state.playerContext = {
     source,
     episode,
-    playerOrigin: nativeKodik ? window.location.origin : playerOrigin,
-    messageProvider: playerMessageProvider(source),
+    playerOrigin: nativeKodik || nativeAtomics ? window.location.origin : playerOrigin,
+    messageProvider: nativeAtomics ? "kodik" : playerMessageProvider(source),
     nativeKodik,
+    nativeAtomics,
     isKodik: playerHost === "kodikplayer.com",
+    isAtomics: playerHost === "api.atomics.ws",
     kodikNativeAvailable: Boolean(nativeConfig),
+    atomicsNativeAvailable: Boolean(atomicsConfig),
     loaded: navigatesPlayer ? false : (state.playerContext?.loaded ?? true),
   };
   if (navigatesPlayer) {
     cancelPictureInPictureRequest();
     setPlayerActionState("");
-    replacePlayerFrame(frameUrl, { nativeKodik });
+    replacePlayerFrame(frameUrl, { nativeKodik: nativeKodik || nativeAtomics });
   }
   updatePlayerDisplay(source, episode);
+  if (playerHost === "api.atomics.ws" && state.detail) renderEpisodes(state.detail);
 }
 
 function updatePlayerDisplay(source, episode) {
-  el.wrap.classList.toggle("native-kodik", Boolean(state.playerContext?.nativeKodik));
-  el.kodikPlayerModeControl.hidden = !(state.playerContext?.isKodik && state.playerContext?.kodikNativeAvailable);
-  el.kodikPlayerMode.querySelector('option[value="adfree"]').disabled = !state.playerContext?.kodikNativeAvailable;
-  el.kodikPlayerMode.value = state.playerContext?.nativeKodik ? "adfree" : "original";
+  const context = state.playerContext;
+  const native = Boolean(context?.nativeKodik || context?.nativeAtomics);
+  const available = Boolean(context?.isKodik && context?.kodikNativeAvailable
+    || context?.isAtomics && context?.atomicsNativeAvailable);
+  el.wrap.classList.toggle("native-kodik", native);
+  el.kodikPlayerModeControl.hidden = !available;
+  const label = context?.isAtomics ? "Режим Kinogoo" : "Режим Kodik";
+  el.kodikPlayerModeControl.querySelector("span").textContent = label;
+  el.kodikPlayerMode.setAttribute("aria-label", label);
+  el.kodikPlayerMode.querySelector('option[value="adfree"]').disabled = !available;
+  el.kodikPlayerMode.value = native ? "adfree" : "original";
   el.pipToggle.disabled = false;
   el.host.textContent = source.embed_host || "-";
   el.episodeState.textContent = episode.title && episode.title !== "---" ? episode.title : `${episode.number} серия`;
@@ -4006,19 +4055,24 @@ function adoptPlayerSource(source, episode, { videoSourceId = source?.id, metada
   state.playerContext.kodikNativeAvailable = Boolean(kodikNativeConfig(
     source, sourceUrl, episode,
   ));
+  state.playerContext.isAtomics = Boolean(sourceUrl && new URL(sourceUrl).hostname === "api.atomics.ws");
+  state.playerContext.atomicsNativeAvailable = Boolean(atomicsNativeConfig(source, sourceUrl, episode));
   updatePlayerDisplay(source, episode);
 }
 
 function setKodikPlayerMode(mode) {
   const context = state.playerContext;
-  if (!context?.kodikNativeAvailable || !["adfree", "original"].includes(mode)) return;
-  if ((context.nativeKodik ? "adfree" : "original") === mode) {
+  const isAtomics = Boolean(context?.isAtomics);
+  if (!(isAtomics ? context?.atomicsNativeAvailable : context?.kodikNativeAvailable)
+      || !["adfree", "original"].includes(mode)) return;
+  if (((isAtomics ? context.nativeAtomics : context.nativeKodik) ? "adfree" : "original") === mode) {
     el.kodikPlayerMode.value = mode;
     return;
   }
   const { source, episode } = context;
-  state.kodikPlayerMode = mode;
-  savePlayerMode("kodik", mode);
+  if (isAtomics) state.atomicsPlayerMode = mode;
+  else state.kodikPlayerMode = mode;
+  savePlayerMode(isAtomics ? "atomics" : "kodik", mode);
   setPlayer(source, episode, { forceKodikMode: true });
   setPlayerActionState("Плеер переключён. Возможно, потребуется выбрать место в серии заново.");
 }
@@ -4393,7 +4447,7 @@ function handlePlayerLoaded(event) {
 function handleProviderPlaybackStarted(provider, positionSeconds = null) {
   const session = state.watchSession;
   if (!session) return;
-  const reportedBy = state.playerContext?.nativeKodik
+  const reportedBy = state.playerContext?.nativeKodik || state.playerContext?.nativeAtomics
     ? "catalog_hls_player"
     : `${provider}_player_api`;
   if (session.metadata?.reported_by !== reportedBy) {
@@ -4456,7 +4510,8 @@ function handleProviderPlaybackStopped({ ended = false } = {}) {
 
 function playerMessageMatchesContext(event) {
   const context = state.playerContext;
-  if (!context?.loaded || !context.playerOrigin) return false;
+  if (!context?.playerOrigin || (!context.loaded
+      && !(context.nativeAtomics && event.data?.key === "anime_catalog_atomics_ready"))) return false;
   if (event.source !== el.player.contentWindow) return false;
   return event.origin === context.playerOrigin;
 }
@@ -4560,11 +4615,24 @@ function applyPlayerEpisodeChange(message) {
 
 function handlePlayerMessage(event) {
   if (!playerMessageMatchesContext(event)) return;
-  if (state.playerContext?.nativeKodik && event.data?.key === "anime_catalog_kodik_original") {
+  if (state.playerContext?.nativeAtomics && event.data?.key === "anime_catalog_atomics_ready") {
+    const { source, episode } = state.playerContext;
+    const value = event.data.value;
+    if (value?.season !== 1 || !Number.isInteger(value.episode)
+        || value.episode !== Number(episode.number)) return;
+    ensureWatchSession(source, episode, { metadata: {
+      reported_by: "catalog_hls_player", player_season: 1, player_episode: value.episode,
+    } });
+    renderEpisodes(state.detail);
+    return;
+  }
+  if ((state.playerContext?.nativeKodik || state.playerContext?.nativeAtomics)
+      && event.data?.key === "anime_catalog_kodik_original") {
     setKodikPlayerMode("original");
     return;
   }
-  if (state.playerContext?.nativeKodik && event.data?.key === "anime_catalog_kodik_seeking") {
+  if ((state.playerContext?.nativeKodik || state.playerContext?.nativeAtomics)
+      && event.data?.key === "anime_catalog_kodik_seeking") {
     if (state.watchSession) {
       state.watchSession.providerPositionSeconds = null;
       state.watchSession.providerPositionObservedAt = null;
@@ -4700,7 +4768,8 @@ function handlePlayerHotkey(event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229
       || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey
       || isInteractiveShortcutTarget(event.target) || el.list.contains(event.target)
-      || !state.detail || el.titleDetailView.hidden || !state.playerContext?.nativeKodik
+      || !state.detail || el.titleDetailView.hidden
+      || !(state.playerContext?.nativeKodik || state.playerContext?.nativeAtomics)
       || !state.playerContext.loaded) return;
   if (event.code === "Space" || event.key === " " || event.key === "Spacebar") {
     try {

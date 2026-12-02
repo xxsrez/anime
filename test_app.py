@@ -3763,6 +3763,71 @@ assert.deepStrictEqual(rankedIds("zz"), []);
         self.assertIn(b'/static/vendor/hls.light.min.js', body)
         self.assertIn(b'/static/kodik-player.js', body)
 
+    def test_native_atomics_stream_is_scoped_and_preserves_user_resume(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/animego.sqlite"
+            shutil.copy(server.DEFAULT_DB, db_path)
+            user_id = self.create_google_user(db_path, "atomics-user-1", "one@example.com")
+            other_id = self.create_google_user(db_path, "atomics-user-2", "two@example.com")
+            token = self.create_session(db_path, user_id)
+            cookie = {"Cookie": f"{server.SESSION_COOKIE_NAME}={token}"}
+            con = server.connect(db_path)
+            con.execute(
+                "insert into anime(id,title,url,source,source_id,scraped_at) values(?,?,?,?,?,?)",
+                (900012301, "Fixture", "https://kinogoo.co/123-fixture.html", "kinogoo", "co:123", "2026-01-01"),
+            )
+            con.execute(
+                "insert into episodes(id,anime_id,number,scraped_at) values(?,?,?,?)",
+                (1500000042, 900012301, "2", "2026-01-01"),
+            )
+            url = "https://api.atomics.ws/embed/kp/77?season=1&episode=2"
+            source_id = con.execute(
+                """insert into video_sources(anime_id,episode_id,provider_id,embed_host,embed_url,scraped_at)
+                   values(?,?,?,?,?,?)""",
+                (900012301, 1500000042, "kinogoo-atomics", "api.atomics.ws", url, "2026-01-01"),
+            ).lastrowid
+            for uid, position, stamp in (
+                (user_id, 90, "2026-11-10T12:00:00+00:00"),
+                (other_id, 800, "2026-11-10T13:00:00+00:00"),
+            ):
+                con.execute(
+                    """insert into user_watch_events
+                       (user_id,anime_id,episode_id,video_source_id,client_session_id,
+                        event_type,event_at,metadata_json,created_at)
+                       values(?,900012301,1500000042,?,'test','heartbeat',?,?,?)""",
+                    (uid, source_id, stamp, json.dumps({"playback_position_seconds": position}), stamp),
+                )
+            con.commit()
+            status, _, _ = self.request_test_server(db_path, "GET", f"/api/atomics-stream/{source_id}")
+            self.assertEqual(status, 401)
+            status, headers, body = self.request_test_server(
+                db_path, "GET", f"/api/atomics-stream/{source_id}", headers=cookie,
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(json.loads(body), {
+                "embed_url": url, "season": 1, "episode": "2",
+                "playlist_episode_id": 42, "resume_position": 90,
+            })
+            status, headers, _ = self.request_test_server(
+                db_path, "GET", f"/player/atomics/{source_id}", headers=cookie,
+            )
+            self.assertEqual(status, 200)
+            self.assertIn("https://api.atomics.ws", headers["Content-Security-Policy"])
+            self.assertIn("https://*.interkh.com", headers["Content-Security-Policy"])
+            self.assertNotIn("solodcdn.com", headers["Content-Security-Policy"])
+            status, _, _ = self.request_test_server(
+                db_path, "GET", f"/api/atomics-stream/{source_id}?episode=3", headers=cookie,
+            )
+            self.assertEqual(status, 404)
+            con.execute("update video_sources set embed_url=? where id=?", (url.replace("episode=2", "episode=3"), source_id))
+            con.commit()
+            con.close()
+            status, _, _ = self.request_test_server(
+                db_path, "GET", f"/api/atomics-stream/{source_id}", headers=cookie,
+            )
+            self.assertEqual(status, 404)
+
     def test_native_kodik_stream_reads_only_the_current_users_resume_position(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = f"{tmpdir}/animego.sqlite"
