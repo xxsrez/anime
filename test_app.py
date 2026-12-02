@@ -3733,6 +3733,8 @@ assert.deepStrictEqual(rankedIds("zz"), []);
             elif host == server.animego_scans.VKVIDEO_EMBED_HOST:
                 self.assertIn(f"https://{host}/video_ext.php", csp)
                 self.assertNotIn(f"https://*.{host}", csp)
+            elif host == "api.atomics.ws":
+                self.assertNotIn(f"https://*.{host}", csp)
             else:
                 self.assertIn(f"https://*.{host}", csp)
 

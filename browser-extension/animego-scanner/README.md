@@ -42,16 +42,26 @@ local database from the repository root:
 The importer saves a draft card (`needs_review`), poster, source description,
 and only the requested season's playable playlist entries. For multi-season
 pages, repeat the command with each explicit `--season`: each season gets its
-own stable card and episode list. First-season IDs remain compatible with
-earlier imports. The page's series-level year and synopsis are not copied to
-later seasons. The supported player is `api.nextembed.ws`; blocked entries and
-entries without a stream are not added. Saved iframe URLs retain the source's
-region restrictions and select the exact season and episode. Stream URLs are
-not stored. Review the source description before approving a card.
+own stable card and episode list. First-season `.fm` IDs remain compatible with
+earlier imports. The `.co` site has a separate ID namespace: equal numeric IDs
+on `.fm` and `.co` do not establish that the titles are the same. The supported
+page/player pairs are `kinogoo.fm` / `api.nextembed.ws` and `kinogoo.co` /
+`api.atomics.ws`. Blocked entries and entries without a stream are not added.
+Saved iframe URLs retain the source's region restrictions and select the exact
+season and episode. Stream URLs are not stored. Review the source description
+before approving a card. The `.co` episode scan does not update release status;
+check that metadata separately against an authoritative release schedule.
+
+The Atomics player can restore its last episode even when its iframe URL asks
+for a different one. In the catalog, select episodes inside the player; the
+application waits for the player's episode-change message before recording
+watch progress. If the desired episode is already selected in the player,
+select another and switch back to confirm it. This does not clear or modify
+the player's saved browser state.
 
 All three scan modes can include imported Kinogoo cards. On the first
-Kinogoo task, the scanner pauses and requests optional access to
-`kinogoo.fm` and `api.nextembed.ws` through the access button. AnimeGo-only
+Kinogoo task, the scanner pauses and requests optional access to that card's
+exact page and player pair through the access button. AnimeGo-only
 scans do not request those permissions. Reload the updated extension and the
 catalog tab before using this support. The existing checkpoint, replay, and
 additive server-write behavior also applies to Kinogoo.

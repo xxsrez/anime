@@ -67,7 +67,7 @@ KODIK_RESOLVE_SLOTS = threading.BoundedSemaphore(4)
 COVER_FETCH_SLOTS = threading.BoundedSemaphore(8)
 IMAGE_PROXY_HOSTS = frozenset({
     "img.cdngos.com", "img.animego.me", "yummyanime.tv", "static.yani.tv",
-    "ru.yummyani.me", "static.kinoafisha.info", "kinogoo.fm", "kinogo.org",
+    "ru.yummyani.me", "static.kinoafisha.info", "kinogoo.fm", "kinogoo.co", "kinogo.org",
     "s4.anilist.co", "www.film.ru", "shikimori.io", "cdn.myanimelist.net",
     "lh3.googleusercontent.com",
 })
@@ -104,13 +104,15 @@ PLAYER_HOSTS = (
     "aksor.tv",
     "vk.com",
     "api.nextembed.ws",
+    "api.atomics.ws",
     animego_scans.YOUTUBE_EMBED_HOST,
     animego_scans.VKVIDEO_EMBED_HOST,
 )
 PLAYER_FRAME_SOURCES = tuple(
     source
     for host in PLAYER_HOSTS
-    for source in ((f"https://{host}/embed/",) if host == animego_scans.YOUTUBE_EMBED_HOST
+    for source in ((f"https://{host}",) if host == "api.atomics.ws"
+                   else (f"https://{host}/embed/",) if host == animego_scans.YOUTUBE_EMBED_HOST
                    else (f"https://{host}/video_ext.php",) if host == animego_scans.VKVIDEO_EMBED_HOST
                    else (f"https://{host}", f"https://*.{host}"))
 )
@@ -6130,7 +6132,7 @@ def record_watch_event(payload, db_path=None, user_id=None):
             optional_json_boolean(payload, "provider_progress") == 1
             and video_source is not None
             and (
-                video_source["embed_host"] == "api.nextembed.ws"
+                video_source["embed_host"] in ("api.nextembed.ws", "api.atomics.ws")
                 or (video_source["embed_host"] == "ru.yummyani.me" and video_source["provider_title"] == "CVH")
             )
             and playback_position is not None and playback_duration is not None

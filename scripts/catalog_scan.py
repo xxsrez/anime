@@ -91,7 +91,7 @@ def request_api(origin, path, token, payload, *, attempts=3):
         time.sleep(2 ** attempt)
 
 
-def read_source(url, host, *, ajax=False, referer=None):
+def read_source(url, host, *, ajax=False, referer=None, strict=False):
     headers = {"User-Agent": "Anime Catalog scan client/1"}
     if ajax:
         headers["X-Requested-With"] = "XMLHttpRequest"
@@ -100,7 +100,8 @@ def read_source(url, host, *, ajax=False, referer=None):
     for attempt in range(3):
         time.sleep(0.4 if attempt == 0 else 2 ** attempt)
         try:
-            with open_validated_url(Request(url, headers=headers), timeout=20, allowed_hosts=(host,)) as response:
+            with open_validated_url(Request(url, headers=headers), timeout=20, allowed_hosts=(host,),
+                                    exact_hosts=strict, allow_redirects=not strict) as response:
                 body = response.read(animego_scans.MAX_RESULT_BODY_BYTES + 1)
             if len(body) > animego_scans.MAX_RESULT_BODY_BYTES:
                 raise ValueError("source response exceeds scan limit")
@@ -243,9 +244,12 @@ def collect_task(task):
             return "results", collect_animego(task)
         card, _ = urldefrag(task["url"])
         kinogoo.page_id(card)
-        embed = kinogoo.player_url(read_source(card, "kinogoo.fm"), card)
+        card_host = urlsplit(card).netloc
+        strict = card_host == "kinogoo.co"
+        embed = kinogoo.player_url(read_source(card, card_host, strict=strict), card)
+        player_host = kinogoo.PAGE_PLAYER_HOSTS[card_host]
         snapshots, complete = kinogoo.parse_episode_snapshot(
-            read_source(embed, kinogoo.PLAYER_HOST, referer=card), embed, task["season"],
+            read_source(embed, player_host, referer=card, strict=strict), embed, task["season"],
         )
         return "results", {
             "anime_id": anime_id, "episodes": snapshots, "full_content_checked": complete,

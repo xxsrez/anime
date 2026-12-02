@@ -15,7 +15,7 @@ import {
 } from "./permissions.js";
 import { shouldRestartAfterReload } from "./scan-state.js";
 import { upstreamHttpError } from "./upstream-errors.js";
-import { KINOGOO_ORIGINS, fetchKinogooHtml, kinogooPlayer, kinogooEpisodes } from "./kinogoo.js";
+import { kinogooOriginsForPage, fetchKinogooHtml, kinogooPlayer, kinogooEpisodes } from "./kinogoo.js";
 
 const extensionApi = resolveExtensionApi();
 const STORAGE_KEY = "animegoScannerSession";
@@ -591,8 +591,8 @@ async function collectTitle(task, runGeneration) {
     throw new UpstreamError("Исходная карточка удалена. Проверяем сохранённый альтернативный источник.", { status: 404 });
   }
   if (task.source === "kinogoo") {
-    if (!(await extensionApi.permissions.contains({ origins: KINOGOO_ORIGINS }))) {
-      throw new PermissionError("Нужен доступ к kinogoo.fm и api.nextembed.ws");
+    if (!(await extensionApi.permissions.contains({ origins: kinogooOriginsForPage(task.url) }))) {
+      throw new PermissionError("Нужен доступ к странице Kinogoo и её плееру");
     }
     async function read(url) {
       await respectUpstreamDelay(runGeneration);
@@ -1183,7 +1183,7 @@ async function grantAnimeGoAccess() {
     const granted = checkpoint?.recovery_task
       ? await extensionApi.permissions.request({ origins: [YUMMY_ORIGIN] })
       : task?.source === "kinogoo"
-      ? await extensionApi.permissions.request({ origins: KINOGOO_ORIGINS })
+      ? await extensionApi.permissions.request({ origins: kinogooOriginsForPage(task.url) })
       : await requestAnimeGoHostPermission(extensionApi);
     if (actionGeneration !== generation) return;
     if (session && checkpoint?.status !== "permission") {

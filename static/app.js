@@ -3600,6 +3600,10 @@ function renderEpisodes(detail) {
 
   const currentIndex = Math.max(0, selectedEpisodeIndex(episodes));
   const current = episodes[currentIndex];
+  const playerSelectsEpisode = selectedSourceForEpisode()?.embed_host === "api.atomics.ws";
+  const playerEpisodeConfirmed = playerSelectsEpisode
+    && state.watchSession?.embedHost === "api.atomics.ws"
+    && String(state.watchSession?.episodeId) === String(current.id);
   const prevEpisode = adjacentAvailableEpisode(episodes, currentIndex, -1);
   const nextEpisode = adjacentAvailableEpisode(episodes, currentIndex, 1);
 
@@ -3610,7 +3614,8 @@ function renderEpisodes(detail) {
   label.textContent = "Серия";
 
   const counter = document.createElement("strong");
-  counter.textContent = `${currentIndex + 1} из ${episodes.length}`;
+  counter.textContent = playerSelectsEpisode && !playerEpisodeConfirmed
+    ? `${episodes.length} серий` : `${currentIndex + 1} из ${episodes.length}`;
   header.append(label, counter);
 
   const row = document.createElement("div");
@@ -3639,14 +3644,20 @@ function renderEpisodes(detail) {
     select,
     createEpisodeNavButton("›", "Следующая серия", nextEpisode),
   );
+  row.hidden = playerSelectsEpisode;
 
   const summary = document.createElement("div");
   summary.className = "episode-current";
   const title = episodeTitleText(current);
-  summary.textContent = title || episodeNumberLabel(current, currentIndex);
+  summary.textContent = playerSelectsEpisode
+    ? (playerEpisodeConfirmed
+      ? `${title || episodeNumberLabel(current, currentIndex)} · выбрана в плеере`
+      : "Выберите серию в меню плеера. Если она уже открыта, переключите на другую и вернитесь — так включится сохранение просмотра.")
+    : title || episodeNumberLabel(current, currentIndex);
 
   complete.textContent = current.completed ? "Серия уже просмотрена" : "Уже посмотрел эту серию…";
-  complete.disabled = Boolean(current.completed) || manualCompletionBusy;
+  complete.disabled = Boolean(current.completed) || manualCompletionBusy
+    || (playerSelectsEpisode && !playerEpisodeConfirmed);
   complete.onclick = () => {
     document.getElementById("player-actions-menu").open = false;
     openManualCompletion(detail, current);
@@ -4320,6 +4331,14 @@ function ensureWatchSession(source, episode, { videoSourceId = source?.id, metad
   const key = watchContextKey(source, episode, videoSourceId);
   if (state.watchSession?.key === key) return state.watchSession;
 
+  // This player can restore a different episode than the one in its URL. Only
+  // a validated changeEpisode message confirms what the viewer selected.
+  if (source.embed_host === "api.atomics.ws"
+      && (metadata.player_episode == null || Number(metadata.player_episode) !== Number(episode.number))) {
+    clearWatchSession();
+    return null;
+  }
+
   flushWatchSession("session_end", { beacon: true });
   const session = {
     id: newWatchSessionId(),
@@ -4515,6 +4534,7 @@ function applyPlayerEpisodeChange(message) {
         player_season: message.seasonNumber,
       },
     });
+    if (source.embed_host === "api.atomics.ws") renderEpisodes(state.detail);
   } else {
     state.selectedTranslation = null;
     state.selectedSourceId = null;

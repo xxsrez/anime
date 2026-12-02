@@ -1,12 +1,25 @@
 import { redactEmbedUrl } from "./parser.js";
 
 export const KINOGOO_ORIGINS = ["https://kinogoo.fm/*", "https://api.nextembed.ws/*"];
+const PLAYERS_BY_ORIGIN = {
+  "https://kinogoo.fm": "https://api.nextembed.ws",
+  "https://kinogoo.co": "https://api.atomics.ws",
+};
+
+export function kinogooOriginsForPage(page) {
+  const url = new URL(page);
+  const player = PLAYERS_BY_ORIGIN[url.origin];
+  if (!player || url.username || url.password || !/^\/\d+-[a-z0-9-]+\.html$/.test(url.pathname)) {
+    throw new Error("Некорректный адрес Kinogoo");
+  }
+  return [`${url.origin}/*`, `${player}/*`];
+}
 
 export async function fetchKinogooHtml(url, signal, fetcher = globalThis.fetch) {
   const requested = new URL(url);
-  const titleId = requested.origin === "https://kinogoo.fm"
+  const titleId = PLAYERS_BY_ORIGIN[requested.origin]
     && /^\/(\d+)-[a-z0-9-]+\.html$/.exec(requested.pathname)?.[1];
-  const isPlayer = requested.origin === "https://api.nextembed.ws"
+  const isPlayer = Object.values(PLAYERS_BY_ORIGIN).includes(requested.origin)
     && /^\/embed\/kp\/\d+$/.test(requested.pathname);
   if ((!titleId && !isPlayer) || requested.username || requested.password) {
     throw new Error("Некорректный адрес Kinogoo");
@@ -17,7 +30,7 @@ export async function fetchKinogooHtml(url, signal, fetcher = globalThis.fetch) 
   let response;
   try {
     response = await fetcher(url, {
-      signal, credentials: "omit", redirect: titleId ? "follow" : "error",
+      signal, credentials: "omit", redirect: titleId && requested.origin === "https://kinogoo.fm" ? "follow" : "error",
     });
   } catch (error) {
     if (error?.name === "AbortError") throw error;
@@ -93,7 +106,7 @@ function tagEnd(html, start) {
 
 export function kinogooPlayer(html, page) {
   const url = new URL(page);
-  if (url.origin !== "https://kinogoo.fm" || url.username || url.password
+  if (!PLAYERS_BY_ORIGIN[url.origin] || url.username || url.password
       || !/^\/\d+-[a-z0-9-]+\.html$/.test(url.pathname)) {
     throw new Error("Некорректный адрес Kinogoo");
   }
@@ -134,7 +147,7 @@ export function kinogooPlayer(html, page) {
       if (source) {
         try {
           const target = new URL(source, page);
-          if (target.origin === "https://api.nextembed.ws" && !target.username && !target.password
+          if (target.origin === PLAYERS_BY_ORIGIN[url.origin] && !target.username && !target.password
               && /^\/embed\/kp\/\d+$/.test(target.pathname)) return target.href;
         } catch (_error) {
           // Ignore a malformed unrelated iframe and continue to the player.
@@ -178,11 +191,13 @@ export function kinogooEpisodes(html, embed, season) {
       if (seen.has(id)) throw new Error("Повтор серии Kinogoo");
       seen.add(id);
       const url = new URL(embed);
-      if (url.origin !== "https://api.nextembed.ws") throw new Error("Некорректный плеер Kinogoo");
+      if (!Object.values(PLAYERS_BY_ORIGIN).includes(url.origin) || url.username || url.password
+          || !/^\/embed\/kp\/\d+$/.test(url.pathname)) throw new Error("Некорректный плеер Kinogoo");
       url.searchParams.set("season", season);
       url.searchParams.set("episode", number);
       result.push({ episode: { id, number, title: `Серия ${number}` }, providers: [{
-        provider_id: "kinogoo-nextembed", provider_title: "Kinogoo", translation_id: 0,
+        provider_id: url.origin === "https://api.atomics.ws" ? "kinogoo-atomics" : "kinogoo-nextembed",
+        provider_title: "Kinogoo", translation_id: 0,
         translation_title: "Оригинал", embed_host: url.host, embed_url: url.href,
         embed_url_redacted: redactEmbedUrl(url.href),
       }] });

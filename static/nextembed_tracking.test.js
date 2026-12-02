@@ -6,6 +6,28 @@ const app = fs.readFileSync(`${__dirname}/app.js`, "utf8");
 function block(start, end) { return app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start))); }
 
 assert.equal(runtime.playerMessageProvider({embed_host: "api.nextembed.ws"}), "nextembed");
+assert.equal(runtime.playerMessageProvider({embed_host: "api.atomics.ws"}), "nextembed");
+assert.equal(runtime.playerMessageProvider({embed_host: "api.atomics.ws.evil.test"}), null);
+const atomicState = {detail: {id: 55}, watchSession: null};
+const atomicCtx = vm.createContext({
+  state: atomicState,
+  watchContextKey: (_source, episode) => String(episode.id),
+  clearWatchSession() { atomicState.watchSession = null; },
+  flushWatchSession() {},
+  newWatchSessionId: () => "test-session",
+  numberFrom: Number,
+});
+vm.runInContext(block("function ensureWatchSession(", "function handlePlayerLoaded("), atomicCtx);
+const atomicSource = {id: 9, embed_host: "api.atomics.ws"};
+const atomicEpisode = {id: 5, number: "5"};
+assert.equal(atomicCtx.ensureWatchSession(atomicSource, atomicEpisode), null,
+  "an iframe URL alone cannot establish the episode playing");
+assert.equal(atomicCtx.ensureWatchSession(atomicSource, atomicEpisode, {metadata: {player_episode: 4}}), null,
+  "a different confirmed episode cannot be attributed to this one");
+const confirmedAtomic = atomicCtx.ensureWatchSession(atomicSource, atomicEpisode, {metadata: {player_episode: 5}});
+assert.equal(confirmedAtomic.episodeId, 5);
+assert.equal(atomicCtx.ensureWatchSession(atomicSource, atomicEpisode), confirmedAtomic,
+  "a normal rerender preserves a confirmed session");
 assert.equal(runtime.playerMessageProvider({embed_host: "api.nextembed.ws.evil.test"}), null);
 for (const time of [null, true, "61", -1, Infinity]) {
   assert.equal(runtime.normalizePlayerMessage({event: "viewProgress", time, duration: 2586}), null);

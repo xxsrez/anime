@@ -266,6 +266,8 @@
       const url = new URL(raw.startsWith("//") ? `https:${raw}` : raw);
       if (url.protocol !== "https:" || url.username || url.password) return null;
       if (!(allowedHostnames || []).some(host => hostnameMatches(url.hostname, host))) return null;
+      if (hostnameMatches(url.hostname, "api.atomics.ws")
+          && (url.hostname !== "api.atomics.ws" || url.port || !/^\/embed\/kp\/\d+$/.test(url.pathname))) return null;
       if (hostnameMatches(url.hostname, "www.youtube.com")
           && (url.hostname.toLocaleLowerCase("en-US") !== "www.youtube.com" || url.port
             || !/^\/embed\/[A-Za-z0-9_-]{11}$/.test(url.pathname))) return null;
@@ -435,7 +437,7 @@
   }
 
   function playerMessageProvider(source) {
-    if (source?.embed_host === "api.nextembed.ws") return "nextembed";
+    if (["api.nextembed.ws", "api.atomics.ws"].includes(source?.embed_host)) return "nextembed";
     if (source?.embed_host === "ru.yummyani.me" && source?.provider_title === "CVH") return "cvh";
     if (hostnameMatches(source?.embed_host, "kodikplayer.com")) return "kodik";
     if (hostnameMatches(source?.embed_host, "aniboom.one")) return "aniboom";

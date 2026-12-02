@@ -1,6 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchKinogooHtml, kinogooEpisodes, kinogooPlayer } from "./kinogoo.js";
+import { fetchKinogooHtml, kinogooEpisodes, kinogooPlayer, kinogooOriginsForPage } from "./kinogoo.js";
+
+test("the two exact page origins use separate players and permissions", () => {
+  const fm = "https://kinogoo.fm/4040-title.html";
+  const co = "https://kinogoo.co/4040-title.html";
+  assert.deepEqual(kinogooOriginsForPage(fm), ["https://kinogoo.fm/*", "https://api.nextembed.ws/*"]);
+  assert.deepEqual(kinogooOriginsForPage(co), ["https://kinogoo.co/*", "https://api.atomics.ws/*"]);
+  for (const bad of ["https://kinogoo.co.evil.test/4040-title.html", "https://sub.kinogoo.co/4040-title.html", "https://user@kinogoo.co/4040-title.html"]) {
+    assert.throws(() => kinogooOriginsForPage(bad));
+  }
+  const markup = '<iframe src="https://api.atomics.ws/embed/kp/77"></iframe>';
+  assert.equal(kinogooPlayer(markup, co), "https://api.atomics.ws/embed/kp/77");
+  assert.throws(() => kinogooPlayer(markup, fm));
+  const result = kinogooEpisodes('seasons:[{"season":1,"episodes":[{"id":42,"episode":"1","hls":"x"}]}]', "https://api.atomics.ws/embed/kp/77", 1);
+  assert.equal(result[0].providers[0].embed_host, "api.atomics.ws");
+  assert.equal(result[0].providers[0].provider_id, "kinogoo-atomics");
+});
+
+test("co page and player do not follow redirects", async () => {
+  for (const url of ["https://kinogoo.co/4040-title.html", "https://api.atomics.ws/embed/kp/77"]) {
+    await fetchKinogooHtml(url, undefined, async (_url, options) => {
+      assert.equal(options.redirect, "error");
+      return { ok: true, url, text: async () => "ok" };
+    });
+  }
+});
 
 test("extracts the supported iframe without constructing a DOM", () => {
   const page = "https://kinogoo.fm/4037-polden.html";

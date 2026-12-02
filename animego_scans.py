@@ -1052,6 +1052,9 @@ def validated_provider(provider, allowed_hosts):
     ):
         return None
     host = parsed.hostname.casefold()
+    if host.rstrip(".") == "api.atomics.ws" or host.rstrip(".").endswith(".api.atomics.ws"):
+        if parsed.netloc != "api.atomics.ws" or not re.fullmatch(r"/embed/kp/\d+", parsed.path):
+            return None
     if host.rstrip(".") == YOUTUBE_EMBED_HOST or host.rstrip(".").endswith("." + YOUTUBE_EMBED_HOST):
         if host != YOUTUBE_EMBED_HOST or not re.fullmatch(r"/embed/[A-Za-z0-9_-]{11}", parsed.path):
             return None
@@ -1889,11 +1892,15 @@ def submit_scan_result(db_path, job_id, token, payload, allowed_hosts, *, now=No
                                                      max_episode_id=2**53 if anime_row["source"] == "yummyanime" else 2_000_000_000,
                                                      max_providers=MAX_SOURCE_PROVIDERS if anime_row["source"] == "yummyanime" and _source_identity is not None else MAX_RESULT_PROVIDERS)
             if anime_row["source"] == "kinogoo":
+                card_host = urlparse(anime_row["url"] or "").netloc
+                expected_player = kinogoo.PAGE_PLAYER_HOSTS.get(card_host)
+                if not expected_player:
+                    raise ValueError("Invalid Kinogoo page host")
                 for snapshot in normalized["episodes"]:
                     if not kinogoo.EPISODE_OFFSET < snapshot["episode"]["id"] < 2_000_000_000:
                         raise ValueError("Invalid Kinogoo episode namespace")
                     for provider in snapshot["providers"]:
-                        if provider["embed_host"] != kinogoo.PLAYER_HOST:
+                        if provider["embed_host"] != expected_player:
                             raise ValueError("Invalid Kinogoo player host")
             checked_at_dt = now or now_utc()
             checked_at = iso_timestamp(checked_at_dt)

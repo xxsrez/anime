@@ -13,9 +13,12 @@ class CoverProxyTest(unittest.TestCase):
     def test_proxy_allows_only_exact_https_hosts(self):
         allowed = "https://shikimori.io/uploads/poster/a.jpg"
         self.assertEqual(server.validate_image_proxy_url(allowed), allowed)
+        self.assertEqual(server.validate_image_proxy_url("https://kinogoo.co/uploads/poster.webp"),
+                         "https://kinogoo.co/uploads/poster.webp")
         for url in ("http://shikimori.io/a", "https://shikimori.io.evil.test/a",
                     "https://user@shikimori.io/a", "https://shikimori.io:443/a",
-                    "https://shikimori.io/a#fragment", "https://127.0.0.1/a"):
+                    "https://shikimori.io/a#fragment", "https://127.0.0.1/a",
+                    "https://kinogoo.co.evil.test/a", "https://sub.kinogoo.co/a"):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 server.validate_image_proxy_url(url)
 

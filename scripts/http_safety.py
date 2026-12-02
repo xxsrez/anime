@@ -27,6 +27,7 @@ def _validate_http_url(
     allowed_hosts=None,
     allow_local_http=False,
     resolved_origin=None,
+    exact_hosts=False,
 ):
     parsed = urlparse(str(value))
     hostname = (parsed.hostname or "").lower().rstrip(".")
@@ -39,7 +40,9 @@ def _validate_http_url(
         raise ValueError(f"URL host is required: {value}")
     if allowed_hosts:
         allowed = tuple(str(host).lower().rstrip(".") for host in allowed_hosts)
-        if not any(hostname == host or hostname.endswith("." + host) for host in allowed):
+        if exact_hosts and parsed.netloc not in allowed:
+            raise ValueError(f"URL host is not allowed: {hostname}")
+        if not any(hostname == host or (not exact_hosts and hostname.endswith("." + host)) for host in allowed):
             raise ValueError(f"URL host is not allowed: {hostname}")
 
     try:
@@ -77,6 +80,8 @@ def open_validated_url(
     timeout,
     allowed_hosts=None,
     allow_local_http=False,
+    exact_hosts=False,
+    allow_redirects=True,
 ):
     resolved_origin = None
 
@@ -87,12 +92,17 @@ def open_validated_url(
             allowed_hosts=allowed_hosts,
             allow_local_http=allow_local_http,
             resolved_origin=resolved_origin,
+            exact_hosts=exact_hosts,
         )
         return validated
 
     initial_url = getattr(request_or_url, "full_url", request_or_url)
     validator(initial_url)
-    opener = build_opener(ValidatingRedirectHandler(validator))
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = build_opener(ValidatingRedirectHandler(validator) if allow_redirects else NoRedirect())
     response = opener.open(request_or_url, timeout=timeout)
     try:
         validator(response.geturl())

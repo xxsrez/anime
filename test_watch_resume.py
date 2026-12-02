@@ -169,6 +169,19 @@ class WatchResumeTest(unittest.TestCase):
         self.assertEqual(result["episode_state"]["engaged_seconds"], 0)
         self.assertIsNone(result["episode_state"]["completed_at"])
 
+    def test_atomics_progress_counts_in_hidden_tab(self):
+        source = next(item for item in self.detail["sources_by_episode"][self.detail["episodes"][21]["id"]]
+                      if item["translation_title"] == "AniDUB")
+        with server.connect(self.db) as con:
+            con.execute("update video_sources set embed_host = 'api.atomics.ws' where id = ?", (source["id"],))
+        source["embed_host"] = "api.atomics.ws"
+        self.event(22)
+        result = self.event(22, "heartbeat", page_visible=False, player_focused=False,
+                            provider_progress=True, engaged_seconds=61,
+                            playback_position_seconds=2470, playback_duration_seconds=2586)
+        self.assertEqual(result["episode_state"]["engaged_seconds"], 61)
+        self.assertIsNotNone(result["episode_state"]["completed_at"])
+
     def test_cvh_progress_in_hidden_tab_completes_episode_in_updates(self):
         source = next(item for item in self.detail["sources_by_episode"][self.detail["episodes"][21]["id"]]
                       if item["translation_title"] == "AniDUB")

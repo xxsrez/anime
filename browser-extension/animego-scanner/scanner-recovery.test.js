@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { fetchKinogooHtml, kinogooPlayer, kinogooEpisodes, KINOGOO_ORIGINS } from "./kinogoo.js";
+import { fetchKinogooHtml, kinogooPlayer, kinogooEpisodes, KINOGOO_ORIGINS, kinogooOriginsForPage } from "./kinogoo.js";
 import { isAwaitingTranslation, isFutureRelease, shouldUseInitialProviders, syntheticEpisode, unknownEpisodes } from "./parser.js";
 import { shouldRestartAfterReload } from "./scan-state.js";
 
@@ -50,7 +50,7 @@ async function scannerHarness({ stored = null, storedTheme, fetch, discovery = f
       return elements.get(id);
     }, createElement: element },
     resolveExtensionApi: () => browser, fetch, URL, AbortController, DOMException,
-    KINOGOO_ORIGINS, fetchKinogooHtml, kinogooPlayer, kinogooEpisodes,
+    KINOGOO_ORIGINS, kinogooOriginsForPage, fetchKinogooHtml, kinogooPlayer, kinogooEpisodes,
     parsePlayerContent, parseUnavailableReason, isAwaitingTranslation, isFutureRelease, shouldUseInitialProviders, syntheticEpisode, unknownEpisodes,
     hasAnimeGoHostPermission: async () => permission, requestAnimeGoHostPermission: requestPermission,
     setTimeout: fastTimers ? (fn, ms) => setTimeout(fn, ms >= 15000 ? 1 : ms) : setTimeout,

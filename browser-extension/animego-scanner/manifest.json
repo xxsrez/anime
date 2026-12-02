@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Anime Catalog — сканер AnimeGo и Kinogoo",
-  "version": "0.5.22",
+  "version": "0.5.23",
   "description": "Находит тайтлы и серии AnimeGo и новые серии добавленных сериалов Kinogoo через браузер пользователя.",
   "permissions": [
     "storage",
@@ -15,7 +15,9 @@
     "https://api.yani.tv/*",
     "https://animego.me/*",
     "https://kinogoo.fm/*",
-    "https://api.nextembed.ws/*"
+    "https://api.nextembed.ws/*",
+    "https://kinogoo.co/*",
+    "https://api.atomics.ws/*"
   ],
   "background": {
     "service_worker": "background.js",
