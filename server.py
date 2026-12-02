@@ -8138,6 +8138,10 @@ class AnimeHandler(BaseHTTPRequestHandler):
 
     def send_kodik_player_page(self, *, atomics=False):
         body = (STATIC_DIR / "kodik-player.html").read_bytes()
+        if atomics:
+            # Atomics serves audio in separate HLS renditions, which the light
+            # build omits. Keep Kodik on its existing build.
+            body = body.replace(b"/static/vendor/hls.light.min.js", b"/static/vendor/hls.min.js")
         self._last_response_bytes = len(body)
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")

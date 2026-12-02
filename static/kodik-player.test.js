@@ -5,6 +5,14 @@ const { test } = require("node:test");
 
 const source = fs.readFileSync(`${__dirname}/kodik-player.js`, "utf8");
 
+test("the Atomics HLS build includes separate audio-rendition support", () => {
+  const full = require(`${__dirname}/vendor/hls.min.js`);
+  const light = require(`${__dirname}/vendor/hls.light.min.js`);
+  assert.equal(full.version, light.version);
+  assert.equal(typeof full.DefaultConfig.audioStreamController, "function");
+  assert.equal(typeof full.DefaultConfig.audioTrackController, "function");
+});
+
 function setup(payload, { serial = null, movie = null, sourceId = "123", preferences = new Map(), hlsSupport = false,
   nativeSupport = true, provider = "kodik", resolver = null } = {}) {
   const sent = [];

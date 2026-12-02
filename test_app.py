@@ -3761,6 +3761,7 @@ assert.deepStrictEqual(rankedIds("zz"), []);
         self.assertIn("worker-src blob:", headers["Content-Security-Policy"])
         self.assertNotIn("'unsafe-inline'", headers["Content-Security-Policy"])
         self.assertIn(b'/static/vendor/hls.light.min.js', body)
+        self.assertNotIn(b'/static/vendor/hls.min.js', body)
         self.assertIn(b'/static/kodik-player.js', body)
 
     def test_native_atomics_stream_is_scoped_and_preserves_user_resume(self):
@@ -3809,10 +3810,12 @@ assert.deepStrictEqual(rankedIds("zz"), []);
                 "embed_url": url, "season": 1, "episode": "2",
                 "playlist_episode_id": 42, "resume_position": 90,
             })
-            status, headers, _ = self.request_test_server(
+            status, headers, body = self.request_test_server(
                 db_path, "GET", f"/player/atomics/{source_id}", headers=cookie,
             )
             self.assertEqual(status, 200)
+            self.assertIn(b'/static/vendor/hls.min.js', body)
+            self.assertNotIn(b'/static/vendor/hls.light.min.js', body)
             self.assertIn("https://api.atomics.ws", headers["Content-Security-Policy"])
             self.assertIn("https://*.interkh.com", headers["Content-Security-Policy"])
             self.assertNotIn("solodcdn.com", headers["Content-Security-Policy"])
