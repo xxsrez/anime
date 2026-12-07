@@ -196,7 +196,9 @@ def collect_animego(task):
             if not provider["embed_url"] or not provider["provider_id"]:
                 malformed_players += 1
                 continue
-            unique.setdefault((provider["provider_id"], provider["translation_id"]), provider)
+            # Keep fallback addresses until the server can apply its URL policy.
+            identity = (provider["provider_id"], provider["translation_id"], provider["embed_url"])
+            unique.setdefault(identity, provider)
         if unique:
             snapshots.append({"episode": episode, "providers": list(unique.values())})
         elif (reason or "").casefold() == "нет видео":

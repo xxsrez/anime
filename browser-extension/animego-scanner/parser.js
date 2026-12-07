@@ -132,7 +132,8 @@ export function parsePlayerDocument(documentNode) {
       invalidProviderCount += 1;
       continue;
     }
-    const identity = `${provider.provider_id}\u0000${provider.translation_id}`;
+    // Keep fallback addresses for server-side validation.
+    const identity = JSON.stringify([provider.provider_id, provider.translation_id, provider.embed_url]);
     if (!seenProviders.has(identity)) {
       seenProviders.add(identity);
       providers.push(provider);

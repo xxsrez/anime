@@ -1089,7 +1089,7 @@ def scan_result_detail(payload):
 
 
 def validate_result_payload(payload, assigned_anime_id, allowed_hosts, *, max_episode_id=2_000_000_000,
-                            max_providers=MAX_RESULT_PROVIDERS):
+                            max_providers=MAX_RESULT_PROVIDERS, allow_player_alternatives=False):
     if not isinstance(payload, dict):
         raise ValueError("payload must be an object")
     anime_id = payload.get("anime_id")
@@ -1131,25 +1131,22 @@ def validate_result_payload(payload, assigned_anime_id, allowed_hosts, *, max_ep
         provider_count += len(providers)
         if provider_count > max_providers:
             raise ValueError("too many providers in result")
-        normalized_providers = []
+        normalized_providers = {}
         for provider in providers:
             player = validated_provider(provider, allowed_hosts)
             if player is None:
                 skipped_players += 1
             else:
-                normalized_providers.append(player)
+                identity = provider_identity(player)
+                if not allow_player_alternatives and identity in normalized_providers:
+                    raise ValueError(f"episode {episode_id} contains duplicate providers")
+                normalized_providers.setdefault(identity, player)
         if not normalized_providers:
             continue
-        identities = [
-            (provider["provider_id"], provider["translation_id"])
-            for provider in normalized_providers
-        ]
-        if len(identities) != len(set(identities)):
-            raise ValueError(f"episode {episode_id} contains duplicate providers")
         normalized.append(
             {
                 "episode": normalized_episode,
-                "providers": normalized_providers,
+                "providers": list(normalized_providers.values()),
             }
         )
     if skipped_players:
@@ -1829,7 +1826,8 @@ def submit_scan_result(db_path, job_id, token, payload, allowed_hosts, *, now=No
                 yummy_discovery = candidate["page"] < 0 and discovered_item.get("source") == "yummyanime"
                 normalized = validate_result_payload(payload, anime_id, allowed_hosts,
                                                      max_episode_id=2**53 if yummy_discovery else 2_000_000_000,
-                                                     max_providers=MAX_SOURCE_PROVIDERS if yummy_discovery and _source_identity is not None else MAX_RESULT_PROVIDERS)
+                                                     max_providers=MAX_SOURCE_PROVIDERS if yummy_discovery and _source_identity is not None else MAX_RESULT_PROVIDERS,
+                                                     allow_player_alternatives=not yummy_discovery)
                 expected_source = "yummyanime" if yummy_discovery else "animego"
                 existing = None
                 detail = None
@@ -1890,7 +1888,8 @@ def submit_scan_result(db_path, job_id, token, payload, allowed_hosts, *, now=No
             if normalized is None:
                 normalized = validate_result_payload(payload, anime_id, allowed_hosts,
                                                      max_episode_id=2**53 if anime_row["source"] == "yummyanime" else 2_000_000_000,
-                                                     max_providers=MAX_SOURCE_PROVIDERS if anime_row["source"] == "yummyanime" and _source_identity is not None else MAX_RESULT_PROVIDERS)
+                                                     max_providers=MAX_SOURCE_PROVIDERS if anime_row["source"] == "yummyanime" and _source_identity is not None else MAX_RESULT_PROVIDERS,
+                                                     allow_player_alternatives=anime_row["source"] == "animego")
             if anime_row["source"] == "kinogoo":
                 card_host = urlparse(anime_row["url"] or "").netloc
                 expected_player = kinogoo.PAGE_PLAYER_HOSTS.get(card_host)

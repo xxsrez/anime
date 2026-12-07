@@ -2194,6 +2194,60 @@ class AnimeGoScansTest(unittest.TestCase):
             self.assertEqual(con.execute("select status from animego_scan_jobs order by id desc limit 1").fetchone()[0],
                              "stopped")
 
+    def test_operator_client_keeps_first_allowed_address_of_duplicate_players(self):
+        self.add_title(71, title="Fixture")
+        job = self.create_job("partial", current_anime_id=71)
+        task = job["tasks"][0]
+        bad = "https://unsupported.example/player"
+        first = "https://kodikplayer.com/serial/71/fixture-one/720p"
+        second = "https://kodikplayer.com/serial/71/fixture-two/720p"
+        listing = (
+            '<select name="series"><option value="711" selected></option></select>'
+            + "".join(
+                f'<i class="player-video-bar__item" data-episode="{710 + number}" '
+                f'data-episode-number="{number}"></i>'
+                for number in (1, 2, 3)
+            )
+        )
+
+        def player(*addresses):
+            return "".join(
+                f'<i data-player="{address}" data-provider="kodik" data-ptranslation="1"></i>'
+                for address in addresses
+            )
+
+        def source(url, _host, **_kwargs):
+            if url == task["url"]:
+                return "<h1>Fixture</h1>"
+            content = {
+                "/player/71": listing + player(bad, first, first, second),
+                "/player/videos/712": player(second, bad, first),
+                "/player/videos/713": player(bad, bad),
+            }[urlsplit(url).path]
+            return json.dumps({"data": {"content": content}})
+
+        with patch.object(catalog_scan, "read_source", side_effect=source):
+            action, payload = catalog_scan.collect_task(task)
+        self.assertEqual(action, "results")
+        with self.assertRaisesRegex(ValueError, "duplicate providers"):
+            animego_scans.validate_result_payload(payload, 71, server.PLAYER_HOSTS)
+        headers = {"Authorization": f"Bearer {job['token']}"}
+        route = f"/api/animego-scans/{job['job']['id']}/results"
+        status, _, raw = self.request("POST", route, headers=headers, body=json.dumps(payload).encode())
+        self.assertEqual(status, 200, raw)
+        result = json.loads(raw)["result"]
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["new_episode_count"], 2)
+        self.assertEqual(result["new_provider_count"], 2)
+        self.assertIn("недопустимыми адресами: 3", result["error"])
+        with closing(server.connect(self.db_path)) as con:
+            sources = con.execute(
+                "select episode_id, embed_url from video_sources where anime_id=71 order by episode_id"
+            ).fetchall()
+            self.assertEqual([tuple(row) for row in sources], [(711, first), (712, second)])
+            self.assertIsNone(con.execute("select 1 from episodes where id=713").fetchone())
+            self.assertIsNone(con.execute("select 1 from scan_source_observations where anime_id=71").fetchone())
+
     def test_operator_client_reports_missing_video_but_skips_future_notice(self):
         task = {"anime_id": 4074, "url": "https://animego.me/anime/fixture-4074", "title": "Fixture"}
         video = (

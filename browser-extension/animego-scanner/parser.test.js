@@ -96,7 +96,7 @@ test("preserves literal player path characters to match backend validation", () 
   }
 });
 
-test("parses episodes and deduplicates providers by backend identity", () => {
+test("parses episodes and keeps distinct provider addresses for server validation", () => {
   const documentNode = fakeDocument({
     selected: new FakeNode({ value: "501" }),
     episodes: [
@@ -121,11 +121,16 @@ test("parses episodes and deduplicates providers by backend identity", () => {
         "data-translation-title": "Дубляж",
       }),
       new FakeNode({
-        "data-player": "//aniboom.one/embed/secret-two?episode=501",
+        "data-player": "https://unsupported.example/player",
         "data-provider": "aniboom",
         "data-provider-title": "AniBoom duplicate",
         "data-ptranslation": "44",
         "data-translation-title": "Дубляж",
+      }),
+      new FakeNode({
+        "data-player": "//aniboom.one/embed/secret-one?episode=501",
+        "data-provider": "aniboom",
+        "data-ptranslation": "44",
       }),
       new FakeNode({
         "data-player": "http://unsafe.example/player",
@@ -163,7 +168,8 @@ test("parses episodes and deduplicates providers by backend identity", () => {
       description: null,
     },
   ]);
-  assert.equal(parsed.providers.length, 1);
+  assert.equal(parsed.providers.length, 2);
+  assert.equal(parsed.providers[1].embed_url, "https://unsupported.example/player");
   assert.equal(parsed.invalidProviderCount, 1);
   assert.deepEqual(parsed.providers[0], {
     provider_id: "aniboom",
